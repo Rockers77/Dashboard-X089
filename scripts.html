@@ -1,0 +1,1223 @@
+<script>
+(function () {
+  'use strict';
+
+  /**
+   * ==========================================================================
+   * 1. STATE & CONSTANTS
+   * ==========================================================================
+   */
+  const AppState = {
+    raw: {
+      sales: [],
+      payments: [],
+      staff: [],
+      targets: [],
+      targetHistory: [],
+      stock: [],
+      settings: {},
+      importHistory: [],
+      lastSync: '-',
+      userEmail: 'Administrator'
+    },
+    metric: 'gross', // 'gross' | 'srp'
+    activePage: 'dashboard',
+    isLoading: false,
+    autoRefreshTimer: null,
+    charts: {},
+    payPage: 1,
+    payPageSize: 25,
+    excelStaging: null,
+    confirmCallback: null
+  };
+
+  const PALETTE = ['#8B5CF6', '#06B6D4', '#10B981', '#F59E0B', '#EC4899', '#3B82F6', '#F97316', '#14B8A6', '#A855F7'];
+
+  /**
+   * ==========================================================================
+   * 2. UTILITIES (FORMATTER, PARSER, EXPORT, TOAST, MODAL)
+   * ==========================================================================
+   */
+  const Utils = {
+    rp(val) {
+      const n = Number(val);
+      if (!isFinite(n)) return 'Rp 0';
+      const sign = n < 0 ? '-' : '';
+      return sign + 'Rp ' + Math.abs(Math.round(n)).toLocaleString('id-ID');
+    },
+    num(val) {
+      const n = Number(val);
+      return isFinite(n) ? n : 0;
+    },
+    pct(val, dec = 1) {
+      const n = Number(val);
+      return isFinite(n) ? n.toFixed(dec) + '%' : '0.0%';
+    },
+    esc(str) {
+      return String(str || '').replace(/[&<>"']/g, m => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[m]));
+    },
+    initials(name) {
+      return String(name || 'ST').split(/\s+/).filter(Boolean).slice(0, 2).map(w => w[0].toUpperCase()).join('');
+    },
+    daysInMonth(ym) {
+      const [y, m] = ym.split('-').map(Number);
+      return new Date(y, m, 0).getDate();
+    },
+    prevMonth(ym) {
+      let [y, m] = ym.split('-').map(Number);
+      m -= 1;
+      if (m === 0) { m = 12; y -= 1; }
+      return y + '-' + String(m).padStart(2, '0');
+    },
+    monthLabel(ym) {
+      const [y, m] = ym.split('-').map(Number);
+      const names = ['Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun', 'Jul', 'Agu', 'Sep', 'Okt', 'Nov', 'Des'];
+      return (names[m - 1] || m) + ' ' + y;
+    },
+    exportCsv(filename, headers, rows) {
+      const csvContent = [headers.join(','), ...rows.map(r => r.map(c => '"' + String(c ?? '').replace(/"/g, '""') + '"').join(','))].join('\n');
+      const blob = new Blob(['\uFEFF' + csvContent], { type: 'text/csv;charset=utf-8;' });
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = filename;
+      a.click();
+      UI.toast('File CSV berhasil diunduh.', 'success');
+    },
+    exportXlsx(filename, sheetName, headers, rows) {
+      if (typeof XLSX === 'undefined') { UI.toast('Library Excel belum termuat.', 'error'); return; }
+      const wb = XLSX.utils.book_new();
+      const ws = XLSX.utils.aoa_to_sheet([headers, ...rows]);
+      XLSX.utils.book_append_sheet(wb, ws, sheetName.slice(0, 31));
+      XLSX.writeFile(wb, filename);
+      UI.toast('File Excel berhasil diunduh.', 'success');
+    },
+    debounce(fn, wait = 250) {
+      let t;
+      return (...args) => { clearTimeout(t); t = setTimeout(() => fn(...args), wait); };
+    }
+  };
+
+  /**
+   * ==========================================================================
+   * 3. BUSINESS CALCULATION ENGINE (ZERO NaN / INFINITY)
+   * ==========================================================================
+   */
+  const CalcEngine = {
+    getMetricVal(row) {
+      return AppState.metric === 'srp' ? Utils.num(row.srp) : Utils.num(row.gross);
+    },
+
+    getAvailableMonths() {
+      const set = new Set();
+      AppState.raw.sales.forEach(s => { if (s.date && s.date.length >= 7) set.add(s.date.slice(0, 7)); });
+      const arr = Array.from(set).sort().reverse();
+      return arr.length ? arr : ['2026-12'];
+    },
+
+    getTargetForMonth(ym) {
+      const found = AppState.raw.targets.find(t => t.periode === ym);
+      if (found) return found;
+      return { periode: ym, storeTarget: 0, operationalDays: Utils.daysInMonth(ym), holidays: 0 };
+    },
+
+    computeStoreMetrics(salesRows, ym, staffFilter = 'ALL') {
+      const filtered = staffFilter === 'ALL' ? salesRows : salesRows.filter(s => s.ero === staffFilter);
+      const totalSales = filtered.reduce((acc, r) => acc + this.getMetricVal(r), 0);
+      const txSet = new Set(filtered.map(r => r.pos).filter(Boolean));
+      const totalTx = txSet.size;
+      const atv = totalTx > 0 ? totalSales / totalTx : 0;
+
+      const tgtObj = this.getTargetForMonth(ym);
+      let monthlyTarget = Utils.num(tgtObj.storeTarget);
+      if (staffFilter !== 'ALL') {
+        const stf = AppState.raw.staff.find(x => x.nama === staffFilter);
+        if (stf && Utils.num(stf.target) > 0) monthlyTarget = Utils.num(stf.target);
+        else if (stf && Utils.num(stf.weight) > 0) monthlyTarget = monthlyTarget * (Utils.num(stf.weight) / 100);
+      }
+
+      const mtdRows = filtered.filter(r => r.date && r.date.startsWith(ym));
+      const mtdSales = mtdRows.reduce((acc, r) => acc + this.getMetricVal(r), 0);
+
+      // Hari berjalan dari tanggal laporan maksimal pada bulan tsb
+      const datesInMonth = mtdRows.map(r => r.date).sort();
+      const maxDate = datesInMonth.length ? datesInMonth[datesInMonth.length - 1] : (ym + '-01');
+      const elapsedDays = Math.max(1, Number(maxDate.slice(8, 10)) || 1);
+      const totalDaysInMonth = Utils.daysInMonth(ym);
+      const opDays = Math.max(1, Utils.num(tgtObj.operationalDays) || totalDaysInMonth);
+      const holidays = Utils.num(tgtObj.holidays);
+      const effectiveOpDays = Math.max(1, opDays - holidays);
+
+      const estMode = AppState.raw.settings.estimation_mode || 'calendar';
+      let estSales = 0;
+      if (estMode === 'operational') {
+        const elapsedOp = Math.min(elapsedDays, effectiveOpDays);
+        estSales = (mtdSales / Math.max(1, elapsedOp)) * effectiveOpDays;
+      } else {
+        estSales = (mtdSales / elapsedDays) * totalDaysInMonth;
+      }
+
+      const achPct = monthlyTarget > 0 ? (mtdSales / monthlyTarget) * 100 : 0;
+      const estAchPct = monthlyTarget > 0 ? (estSales / monthlyTarget) * 100 : 0;
+      // GAP = Monthly Target - MTD Sales (positif = belum tercapai, negatif = terlampaui)
+      const gap = monthlyTarget - mtdSales;
+      const remainingOpDays = Math.max(1, effectiveOpDays - elapsedDays);
+      const targetDaily = gap > 0 ? (gap / remainingOpDays) : 0;
+
+      // Perbandingan periode sebelumnya
+      const prevYm = Utils.prevMonth(ym);
+      const prevAll = staffFilter === 'ALL' ? AppState.raw.sales : AppState.raw.sales.filter(s => s.ero === staffFilter);
+      const prevSales = prevAll.filter(r => r.date && r.date.startsWith(prevYm) && Number(r.date.slice(8, 10)) <= elapsedDays)
+        .reduce((acc, r) => acc + this.getMetricVal(r), 0);
+      const growthPct = prevSales > 0 ? ((mtdSales - prevSales) / prevSales) * 100 : 0;
+
+      return {
+        totalSales, mtdSales, monthlyTarget, achPct, estSales, estAchPct,
+        gap, targetDaily, totalTx, atv, prevSales, growthPct,
+        elapsedDays, remainingOpDays, totalDaysInMonth, maxDate
+      };
+    },
+
+    generateInsights(m) {
+      const insights = [];
+      let status = 'Critical Performance';
+      let badgeClass = 'badge-danger';
+
+      if (m.achPct >= 100) { status = 'Target Achieved'; badgeClass = 'badge-success'; }
+      else if (m.achPct >= 90) { status = 'Almost There'; badgeClass = 'badge-info'; }
+      else if (m.achPct >= 75) { status = 'Needs Attention'; badgeClass = 'badge-warning'; }
+
+      const headline = m.monthlyTarget > 0
+        ? `Realisasi MTD mencapai ${Utils.pct(m.achPct)} (${Utils.rp(m.mtdSales)}) dari target ${Utils.rp(m.monthlyTarget)}.`
+        : 'Target bulanan untuk periode ini belum diatur.';
+
+      insights.push({
+        icon: m.achPct >= 100 ? 'check-circle-2' : 'target',
+        text: m.gap <= 0
+          ? `Target bulan ini sudah terlampaui sebesar ${Utils.rp(Math.abs(m.gap))}. Pertahankan momentum!`
+          : `Masih terdapat GAP sebesar ${Utils.rp(m.gap)} yang perlu dikejar dalam ${m.remainingOpDays} hari sisa.`
+      });
+
+      insights.push({
+        icon: 'trending-up',
+        text: m.estAchPct >= 100
+          ? `Berdasarkan run-rate harian (${Utils.rp(m.mtdSales / m.elapsedDays)}/hari), estimasi akhir bulan berpotensi mencapai target (${Utils.pct(m.estAchPct)}).`
+          : `Estimasi akhir bulan saat ini ${Utils.rp(m.estSales)} (${Utils.pct(m.estAchPct)}). Diperlukan akselerasi harian minimal ${Utils.rp(m.targetDaily)}/hari.`
+      });
+
+      insights.push({
+        icon: m.growthPct >= 0 ? 'arrow-up-right' : 'arrow-down-right',
+        text: m.prevSales > 0
+          ? `Dibandingkan periode yang sama bulan lalu (${Utils.rp(m.prevSales)}), performa ${m.growthPct >= 0 ? 'meningkat' : 'menurun'} sebesar ${Utils.pct(Math.abs(m.growthPct))}.`
+          : 'Belum ada data pembanding dari bulan sebelumnya pada rentang tanggal yang sama.'
+      });
+
+      return { status, badgeClass, headline, insights };
+    }
+  };
+
+  /**
+   * ==========================================================================
+   * 4. UI HELPERS (TOAST, MODAL, SKELETON, CHARTS)
+   * ==========================================================================
+   */
+  const UI = {
+    toast(msg, type = 'info') {
+      const box = document.getElementById('toastContainer');
+      const el = document.createElement('div');
+      el.className = 'toast ' + type;
+      el.innerHTML = `<div style="flex:1;">${Utils.esc(msg)}</div>`;
+      box.appendChild(el);
+      if (window.gsap) gsap.fromTo(el, { x: 40, opacity: 0 }, { x: 0, opacity: 1, duration: 0.25 });
+      setTimeout(() => {
+        if (window.gsap) gsap.to(el, { x: 40, opacity: 0, duration: 0.2, onComplete: () => el.remove() });
+        else el.remove();
+      }, 3800);
+    },
+
+    confirm(title, message, onConfirm) {
+      document.getElementById('confirmTitle').textContent = title;
+      document.getElementById('confirmMessage').textContent = message;
+      AppState.confirmCallback = onConfirm;
+      document.getElementById('confirmModal').classList.add('open');
+    },
+
+    setSyncState(state, text) {
+      const dot = document.getElementById('syncDot');
+      dot.className = 'sync-dot' + (state === 'loading' ? ' loading' : state === 'error' ? ' error' : '');
+      document.getElementById('lastSyncText').textContent = text;
+    },
+
+    renderChart(canvasId, config) {
+      const ctx = document.getElementById(canvasId);
+      if (!ctx) return;
+      if (AppState.charts[canvasId]) {
+        AppState.charts[canvasId].destroy();
+      }
+      Chart.defaults.color = '#94A3B8';
+      Chart.defaults.borderColor = 'rgba(255,255,255,0.06)';
+      Chart.defaults.font.family = "'Plus Jakarta Sans', sans-serif";
+      AppState.charts[canvasId] = new Chart(ctx, config);
+    }
+  };
+
+  /**
+   * ==========================================================================
+   * 5. PAGE RENDERERS
+   * ==========================================================================
+   */
+  const Renderers = {
+    populateSelectors() {
+      const months = CalcEngine.getAvailableMonths();
+      ['dashMonthSelect', 'perfMonthSelect', 'staffMonthSelect'].forEach(id => {
+        const el = document.getElementById(id);
+        if (!el) return;
+        const prev = el.value;
+        el.innerHTML = months.map(m => `<option value="${m}">${Utils.monthLabel(m)}</option>`).join('');
+        if (prev && months.includes(prev)) el.value = prev;
+      });
+
+      const staffNames = Array.from(new Set([
+        ...AppState.raw.staff.map(s => s.nama),
+        ...AppState.raw.sales.map(s => s.ero)
+      ])).filter(Boolean).sort();
+
+      ['dashStaffFilter', 'perfStaffFilter'].forEach(id => {
+        const el = document.getElementById(id);
+        if (!el) return;
+        const prev = el.value;
+        el.innerHTML = '<option value="ALL">Semua Staff</option>' + staffNames.map(n => `<option value="${Utils.esc(n)}">${Utils.esc(n)}</option>`).join('');
+        if (prev && (prev === 'ALL' || staffNames.includes(prev))) el.value = prev;
+      });
+
+      const payMethods = Array.from(new Set(AppState.raw.payments.map(p => p.payment))).filter(Boolean).sort();
+      const paySel = document.getElementById('payMethodFilter');
+      if (paySel) {
+        const prev = paySel.value;
+        paySel.innerHTML = '<option value="ALL">Semua Metode (PAYMENT)</option>' + payMethods.map(m => `<option value="${Utils.esc(m)}">${Utils.esc(m)}</option>`).join('');
+        if (prev && (prev === 'ALL' || payMethods.includes(prev))) paySel.value = prev;
+      }
+
+      // Default tanggal payment
+      const payDates = AppState.raw.payments.map(p => p.date).filter(Boolean).sort();
+      if (payDates.length && !document.getElementById('payStartDate').value) {
+        const latest = payDates[payDates.length - 1];
+        document.getElementById('payStartDate').value = latest.slice(0, 7) + '-01';
+        document.getElementById('payEndDate').value = latest;
+      }
+    },
+
+    dashboard() {
+      const mode = document.getElementById('dashPeriodMode').value;
+      const ym = document.getElementById('dashMonthSelect').value || CalcEngine.getAvailableMonths()[0];
+      const staffFilter = document.getElementById('dashStaffFilter').value || 'ALL';
+
+      let scopedSales = AppState.raw.sales;
+      if (mode === 'monthly') {
+        scopedSales = scopedSales.filter(s => s.date && s.date.startsWith(ym));
+      } else if (mode === 'daily') {
+        const allDates = scopedSales.map(s => s.date).filter(Boolean).sort();
+        const latest = allDates[allDates.length - 1] || '';
+        scopedSales = scopedSales.filter(s => s.date === latest);
+      } else if (mode === 'weekly') {
+        const allDates = scopedSales.map(s => s.date).filter(Boolean).sort();
+        const latest = allDates[allDates.length - 1];
+        if (latest) {
+          const d = new Date(latest);
+          d.setDate(d.getDate() - 6);
+          const minD = d.toISOString().slice(0, 10);
+          scopedSales = scopedSales.filter(s => s.date >= minD && s.date <= latest);
+        }
+      } else if (mode === 'custom') {
+        const sD = document.getElementById('dashStartDate').value;
+        const eD = document.getElementById('dashEndDate').value;
+        if (sD) scopedSales = scopedSales.filter(s => s.date >= sD);
+        if (eD) scopedSales = scopedSales.filter(s => s.date <= eD);
+      }
+
+      const m = CalcEngine.computeStoreMetrics(scopedSales, ym, staffFilter);
+      const kpis = [
+        { label: 'Total Sales', val: Utils.rp(m.totalSales), icon: 'wallet', tip: 'Total penjualan pada filter periode aktif.', badge: m.growthPct >= 0 ? `+${Utils.pct(m.growthPct)}` : Utils.pct(m.growthPct), badgeCls: m.growthPct >= 0 ? 'badge-success' : 'badge-danger' },
+        { label: 'MTD Sales', val: Utils.rp(m.mtdSales), icon: 'trending-up', tip: 'Penjualan Month-to-Date dari tgl 1 s.d. tgl laporan.', badge: `${m.elapsedDays} hari`, badgeCls: 'badge-info' },
+        { label: 'Monthly Target', val: Utils.rp(m.monthlyTarget), icon: 'target', tip: 'Target bulanan dari sheet Monthly Target.', badge: Utils.monthLabel(ym), badgeCls: 'badge-purple' },
+        { label: 'Achievement (%)', val: Utils.pct(m.achPct), icon: 'award', tip: '(MTD Sales / Monthly Target) × 100', badge: m.achPct >= 100 ? 'Achieved' : 'Progress', badgeCls: m.achPct >= 100 ? 'badge-success' : 'badge-warning' },
+        { label: 'Estimated Sales', val: Utils.rp(m.estSales), icon: 'bar-chart-3', tip: 'Proyeksi closing akhir bulan berdasarkan rata-rata harian.', badge: 'Proyeksi', badgeCls: 'badge-info' },
+        { label: 'Est. Achievement', val: Utils.pct(m.estAchPct), icon: 'percent', tip: '(Estimated Sales / Monthly Target) × 100', badge: m.estAchPct >= 100 ? 'On Track' : 'Push', badgeCls: m.estAchPct >= 100 ? 'badge-success' : 'badge-warning' },
+        { label: 'GAP to Target', val: m.gap <= 0 ? 'Target Achieved' : Utils.rp(m.gap), icon: 'git-commit', tip: 'Monthly Target - MTD Sales. Negatif berarti terlampaui.', badge: m.gap <= 0 ? 'Surplus' : 'Kurang', badgeCls: m.gap <= 0 ? 'badge-success' : 'badge-danger' },
+        { label: 'Target Daily', val: m.gap <= 0 ? 'Achieved' : Utils.rp(m.targetDaily), icon: 'calendar-clock', tip: 'GAP dibagi sisa hari operasional bulan berjalan.', badge: `${m.remainingOpDays} hr sisa`, badgeCls: 'badge-info' },
+        { label: 'Total Transaction', val: m.totalTx.toLocaleString('id-ID'), icon: 'shopping-bag', tip: 'Jumlah nomor POS unik pada periode aktif.', badge: 'POS Unik', badgeCls: 'badge-purple' },
+        { label: 'Avg Transaction Value', val: Utils.rp(m.atv), icon: 'receipt', tip: 'Total Sales dibagi Total Transaksi.', badge: 'ATV', badgeCls: 'badge-info' }
+      ];
+
+      document.getElementById('kpiGrid').innerHTML = kpis.map(k => `
+        <div class="kpi-card">
+          <div class="kpi-head">
+            <span class="kpi-label">${k.label}</span>
+            <div style="display:flex;align-items:center;gap:6px;">
+              <span class="tip-trigger" data-tip="${Utils.esc(k.tip)}"><i data-lucide="info" style="width:13px;height:13px;"></i></span>
+              <div class="kpi-icon"><i data-lucide="${k.icon}"></i></div>
+            </div>
+          </div>
+          <div class="kpi-value mono">${k.val}</div>
+          <div class="kpi-foot">
+            <span>vs Periode Lalu</span>
+            <span class="badge ${k.badgeCls}">${k.badge}</span>
+          </div>
+        </div>
+      `).join('');
+
+      // Insights
+      const ins = CalcEngine.generateInsights(m);
+      const badgeEl = document.getElementById('insightBadge');
+      badgeEl.className = 'badge ' + ins.badgeClass;
+      badgeEl.textContent = ins.status;
+      document.getElementById('insightHeadline').textContent = ins.headline;
+      document.getElementById('insightList').innerHTML = ins.insights.map(i => `
+        <li><i data-lucide="${i.icon}" style="width:16px;height:16px;color:var(--accent-secondary);flex-shrink:0;margin-top:2px;"></i><span>${Utils.esc(i.text)}</span></li>
+      `).join('');
+
+      // Charts
+      const finalRows = staffFilter === 'ALL' ? scopedSales : scopedSales.filter(s => s.ero === staffFilter);
+      const dailyMap = {};
+      finalRows.forEach(r => { if (r.date) dailyMap[r.date] = (dailyMap[r.date] || 0) + CalcEngine.getMetricVal(r); });
+      const dLabels = Object.keys(dailyMap).sort();
+      UI.renderChart('dashTrendChart', {
+        type: 'line',
+        data: {
+          labels: dLabels.map(d => d.slice(5)),
+          datasets: [{ label: 'Penjualan Harian', data: dLabels.map(d => dailyMap[d]), borderColor: '#8B5CF6', backgroundColor: 'rgba(139,92,246,0.18)', fill: true, tension: 0.35 }]
+        },
+        options: { responsive: true, maintainAspectRatio: false, plugins: { legend: { display: false } }, scales: { y: { ticks: { callback: v => 'Rp ' + (v / 1e6).toFixed(0) + 'jt' } } } }
+      });
+
+      const catMap = {};
+      finalRows.forEach(r => { const c = r.catApple || r.itemGroup || 'Lainnya'; catMap[c] = (catMap[c] || 0) + CalcEngine.getMetricVal(r); });
+      const cLabels = Object.keys(catMap).sort((a, b) => catMap[b] - catMap[a]).slice(0, 8);
+      UI.renderChart('dashCategoryChart', {
+        type: 'doughnut',
+        data: {
+          labels: cLabels,
+          datasets: [{ data: cLabels.map(c => catMap[c]), backgroundColor: PALETTE, borderWidth: 0 }]
+        },
+        options: { responsive: true, maintainAspectRatio: false, cutout: '66%', plugins: { legend: { position: 'right' } } }
+      });
+
+      document.getElementById('dashSkeleton').style.display = 'none';
+      document.getElementById('dashContent').style.display = 'block';
+      lucide.createIcons();
+    },
+
+    performance() {
+      const ym = document.getElementById('perfMonthSelect').value || CalcEngine.getAvailableMonths()[0];
+      const staffFilter = document.getElementById('perfStaffFilter').value || 'ALL';
+      const rows = AppState.raw.sales.filter(s => s.date && s.date.startsWith(ym));
+      const m = CalcEngine.computeStoreMetrics(rows, ym, staffFilter);
+
+      document.getElementById('perfKpiStrip').innerHTML = [
+        { l: 'Total / MTD Sales', v: Utils.rp(m.mtdSales) },
+        { l: 'Monthly Target', v: Utils.rp(m.monthlyTarget) },
+        { l: 'Achievement', v: Utils.pct(m.achPct) },
+        { l: 'Estimated Sales', v: Utils.rp(m.estSales) },
+        { l: 'GAP', v: m.gap <= 0 ? 'Achieved' : Utils.rp(m.gap) },
+        { l: 'Target Daily', v: m.gap <= 0 ? 'Achieved' : Utils.rp(m.targetDaily) }
+      ].map(x => `<div class="kpi-card"><div class="kpi-label">${x.l}</div><div class="kpi-value mono" style="margin-top:6px;">${x.v}</div></div>`).join('');
+
+      const scoped = staffFilter === 'ALL' ? rows : rows.filter(s => s.ero === staffFilter);
+      const dailyMap = {};
+      scoped.forEach(r => { dailyMap[r.date] = (dailyMap[r.date] || 0) + CalcEngine.getMetricVal(r); });
+      const dKeys = Object.keys(dailyMap).sort();
+
+      UI.renderChart('perfDailyLineChart', {
+        type: 'line',
+        data: { labels: dKeys.map(d => d.slice(8)), datasets: [{ label: 'Daily Sales', data: dKeys.map(d => dailyMap[d]), borderColor: '#06B6D4', tension: 0.3 }] },
+        options: { responsive: true, maintainAspectRatio: false }
+      });
+
+      UI.renderChart('perfTargetBarChart', {
+        type: 'bar',
+        data: {
+          labels: ['Target', 'MTD Realisasi', 'Est. Closing', 'Bulan Lalu (Same Day)'],
+          datasets: [{ label: 'Nominal', data: [m.monthlyTarget, m.mtdSales, m.estSales, m.prevSales], backgroundColor: ['#64748B', '#8B5CF6', '#06B6D4', '#10B981'], borderRadius: 8 }]
+        },
+        options: { responsive: true, maintainAspectRatio: false, plugins: { legend: { display: false } } }
+      });
+
+      let cum = 0;
+      const cumData = dKeys.map(d => (cum += dailyMap[d]));
+      UI.renderChart('perfMtdAreaChart', {
+        type: 'line',
+        data: { labels: dKeys.map(d => d.slice(8)), datasets: [{ label: 'Kumulatif MTD', data: cumData, borderColor: '#10B981', backgroundColor: 'rgba(16,185,129,0.2)', fill: true, tension: 0.3 }] },
+        options: { responsive: true, maintainAspectRatio: false }
+      });
+
+      const grpMap = {};
+      scoped.forEach(r => { grpMap[r.itemGroup] = (grpMap[r.itemGroup] || 0) + CalcEngine.getMetricVal(r); });
+      const gKeys = Object.keys(grpMap);
+      UI.renderChart('perfContribDonutChart', {
+        type: 'doughnut',
+        data: { labels: gKeys, datasets: [{ data: gKeys.map(k => grpMap[k]), backgroundColor: PALETTE, borderWidth: 0 }] },
+        options: { responsive: true, maintainAspectRatio: false, cutout: '62%' }
+      });
+
+      const catStats = {};
+      scoped.forEach(r => {
+        const k = r.catApple || r.itemGroup;
+        if (!catStats[k]) catStats[k] = { qty: 0, tx: new Set(), val: 0 };
+        catStats[k].qty += Utils.num(r.qty);
+        if (r.pos) catStats[k].tx.add(r.pos);
+        catStats[k].val += CalcEngine.getMetricVal(r);
+      });
+      const totalV = Object.values(catStats).reduce((a, b) => a + b.val, 0);
+      document.getElementById('perfCatTableBody').innerHTML = Object.keys(catStats).sort((a, b) => catStats[b].val - catStats[a].val).map(k => {
+        const c = catStats[k];
+        return `<tr><td><strong>${Utils.esc(k)}</strong></td><td class="mono">${c.qty}</td><td class="mono">${c.tx.size}</td><td class="mono">${Utils.rp(c.val)}</td><td class="mono">${Utils.pct(totalV > 0 ? (c.val / totalV) * 100 : 0)}</td></tr>`;
+      }).join('') || '<tr><td colspan="5" style="text-align:center;color:var(--text-muted);">Tidak ada data</td></tr>';
+    },
+
+    staff() {
+      const ym = document.getElementById('staffMonthSelect').value || CalcEngine.getAvailableMonths()[0];
+      const monthSales = AppState.raw.sales.filter(s => s.date && s.date.startsWith(ym));
+      const storeTgt = CalcEngine.getTargetForMonth(ym).storeTarget;
+
+      const list = AppState.raw.staff.map(stf => {
+        const rows = monthSales.filter(r => r.ero === stf.nama);
+        const mtd = rows.reduce((a, r) => a + CalcEngine.getMetricVal(r), 0);
+        const tx = new Set(rows.map(r => r.pos).filter(Boolean)).size;
+        const atv = tx > 0 ? mtd / tx : 0;
+        const target = Utils.num(stf.target) > 0 ? Utils.num(stf.target) : (storeTgt * (Utils.num(stf.weight) / 100));
+        const ach = target > 0 ? (mtd / target) * 100 : 0;
+        const m = CalcEngine.computeStoreMetrics(monthSales, ym, stf.nama);
+        return { ...stf, mtd, tx, atv, target, ach, est: m.estSales, gap: target - mtd };
+      }).sort((a, b) => b.mtd - a.mtd);
+
+      document.getElementById('staffCardsGrid').innerHTML = list.map((s, idx) => `
+        <div class="staff-card">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:12px;">
+            <div style="display:flex;align-items:center;gap:12px;">
+              ${s.photoUrl ? `<img src="${Utils.esc(s.photoUrl)}" class="staff-avatar" alt="${Utils.esc(s.nama)}">` : `<div class="staff-avatar">${Utils.initials(s.nama)}</div>`}
+              <div>
+                <div style="font-weight:700;font-size:15px;">${Utils.esc(s.nama)}</div>
+                <div style="font-size:12px;color:var(--text-secondary);">${Utils.esc(s.posisi)} • <span class="badge ${s.status === 'Aktif' ? 'badge-success' : 'badge-danger'}">${s.status}</span></div>
+              </div>
+            </div>
+            <span class="badge badge-purple">#${idx + 1}</span>
+          </div>
+          <div style="display:flex;justify-content:space-between;font-size:12px;color:var(--text-secondary);">
+            <span>MTD: <strong class="mono" style="color:var(--text-primary);">${Utils.rp(s.mtd)}</strong></span>
+            <span>Ach: <strong class="mono">${Utils.pct(s.ach)}</strong></span>
+          </div>
+          <div class="progress-track"><div class="progress-fill" style="width:${Math.min(100, Math.max(0, s.ach))}%"></div></div>
+          <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;font-size:12px;margin-top:10px;color:var(--text-secondary);">
+            <div>Target: <span class="mono" style="color:var(--text-primary);">${Utils.rp(s.target)}</span></div>
+            <div>Est: <span class="mono" style="color:var(--text-primary);">${Utils.rp(s.est)}</span></div>
+            <div>GAP: <span class="mono" style="color:${s.gap <= 0 ? 'var(--success)' : 'var(--warning)'};">${s.gap <= 0 ? 'Achieved' : Utils.rp(s.gap)}</span></div>
+            <div>Tx / ATV: <span class="mono" style="color:var(--text-primary);">${s.tx} / ${Utils.rp(s.atv)}</span></div>
+          </div>
+        </div>
+      `).join('');
+
+      document.getElementById('staffRankTableBody').innerHTML = list.map((s, i) => `
+        <tr>
+          <td><span class="badge badge-purple">#${i + 1}</span></td>
+          <td><strong>${Utils.esc(s.nama)}</strong></td>
+          <td class="mono">${Utils.rp(s.target)}</td>
+          <td class="mono">${Utils.rp(s.mtd)}</td>
+          <td class="mono">${Utils.pct(s.ach)}</td>
+          <td class="mono">${Utils.rp(s.est)}</td>
+          <td class="mono">${s.gap <= 0 ? 'Achieved' : Utils.rp(s.gap)}</td>
+          <td class="mono">${s.tx}</td>
+          <td class="mono">${Utils.rp(s.atv)}</td>
+        </tr>
+      `).join('');
+
+      UI.renderChart('staffTargetVsActualChart', {
+        type: 'bar',
+        data: {
+          labels: list.map(s => s.nama.split(' ')[0]),
+          datasets: [
+            { label: 'Target', data: list.map(s => s.target), backgroundColor: 'rgba(148,163,184,0.35)', borderRadius: 6 },
+            { label: 'MTD Actual', data: list.map(s => s.mtd), backgroundColor: '#8B5CF6', borderRadius: 6 }
+          ]
+        },
+        options: { responsive: true, maintainAspectRatio: false }
+      });
+
+      const dates = Array.from(new Set(monthSales.map(r => r.date))).sort();
+      UI.renderChart('staffDailyActivityChart', {
+        type: 'line',
+        data: {
+          labels: dates.map(d => d.slice(8)),
+          datasets: list.slice(0, 5).map((s, idx) => ({
+            label: s.nama.split(' ')[0],
+            data: dates.map(d => monthSales.filter(r => r.date === d && r.ero === s.nama).reduce((a, r) => a + CalcEngine.getMetricVal(r), 0)),
+            borderColor: PALETTE[idx % PALETTE.length],
+            tension: 0.3
+          }))
+        },
+        options: { responsive: true, maintainAspectRatio: false }
+      });
+    },
+
+    payment() {
+      const sD = document.getElementById('payStartDate').value;
+      const eD = document.getElementById('payEndDate').value;
+      const method = document.getElementById('payMethodFilter').value;
+      const q = (document.getElementById('paySearchInput').value || '').toLowerCase().trim();
+      const sortMode = document.getElementById('paySortSelect').value;
+
+      let rows = AppState.raw.payments.filter(p => {
+        if (sD && p.date < sD) return false;
+        if (eD && p.date > eD) return false;
+        if (method !== 'ALL' && p.payment !== method) return false;
+        if (q && !`${p.pos} ${p.payment} ${p.type2} ${p.bank} ${p.customer}`.toLowerCase().includes(q)) return false;
+        return true;
+      });
+
+      if (sortMode === 'amount_desc') rows.sort((a, b) => b.amount - a.amount);
+      else if (sortMode === 'amount_asc') rows.sort((a, b) => a.amount - b.amount);
+      else rows.sort((a, b) => b.date.localeCompare(a.date));
+
+      const totalPay = rows.reduce((a, r) => a + Utils.num(r.amount), 0);
+      const byCat = {};
+      const byType2 = {};
+      const byDate = {};
+      rows.forEach(r => {
+        byCat[r.payment] = byCat[r.payment] || { amt: 0, count: 0, types: new Set() };
+        byCat[r.payment].amt += Utils.num(r.amount);
+        byCat[r.payment].count += 1;
+        byCat[r.payment].types.add(r.type2);
+        byType2[r.type2] = (byType2[r.type2] || 0) + Utils.num(r.amount);
+        if (r.date) byDate[r.date] = (byDate[r.date] || 0) + Utils.num(r.amount);
+      });
+
+      const catKeys = Object.keys(byCat).sort((a, b) => byCat[b].amt - byCat[a].amt);
+      const kpiItems = [
+        { l: 'Total Payment', v: Utils.rp(totalPay) },
+        { l: 'Total Transaksi', v: rows.length.toLocaleString('id-ID') },
+        ...catKeys.slice(0, 6).map(k => ({ l: k, v: Utils.rp(byCat[k].amt) }))
+      ];
+      document.getElementById('payKpiGrid').innerHTML = kpiItems.map(k => `
+        <div class="kpi-card"><div class="kpi-label">${Utils.esc(k.l)}</div><div class="kpi-value mono" style="margin-top:6px;">${k.v}</div></div>
+      `).join('');
+
+      UI.renderChart('payDistDonutChart', {
+        type: 'doughnut',
+        data: { labels: catKeys, datasets: [{ data: catKeys.map(k => byCat[k].amt), backgroundColor: PALETTE, borderWidth: 0 }] },
+        options: { responsive: true, maintainAspectRatio: false, cutout: '62%' }
+      });
+
+      const dKeys = Object.keys(byDate).sort();
+      UI.renderChart('payTrendLineChart', {
+        type: 'line',
+        data: { labels: dKeys.map(d => d.slice(5)), datasets: [{ label: 'Payment', data: dKeys.map(d => byDate[d]), borderColor: '#06B6D4', tension: 0.3 }] },
+        options: { responsive: true, maintainAspectRatio: false, plugins: { legend: { display: false } } }
+      });
+
+      const t2Keys = Object.keys(byType2).sort((a, b) => byType2[b] - byType2[a]).slice(0, 8);
+      UI.renderChart('payCompareBarChart', {
+        type: 'bar',
+        data: { labels: t2Keys, datasets: [{ label: 'Nominal', data: t2Keys.map(k => byType2[k]), backgroundColor: '#8B5CF6', borderRadius: 6 }] },
+        options: { responsive: true, maintainAspectRatio: false, indexAxis: 'y', plugins: { legend: { display: false } } }
+      });
+
+      document.getElementById('paySummaryBody').innerHTML = catKeys.map(k => {
+        const c = byCat[k];
+        const share = totalPay > 0 ? (c.amt / totalPay) * 100 : 0;
+        return `<tr style="cursor:pointer;" onclick="document.getElementById('payMethodFilter').value='${Utils.esc(k)}';App.renderCurrentPage();">
+          <td><strong>${Utils.esc(k)}</strong></td>
+          <td style="font-size:12px;color:var(--text-secondary);">${Utils.esc(Array.from(c.types).join(', '))}</td>
+          <td class="mono">${c.count}</td>
+          <td class="mono">${Utils.rp(c.amt)}</td>
+          <td class="mono">${Utils.pct(share)}</td>
+        </tr>`;
+      }).join('') || '<tr><td colspan="5" style="text-align:center;">Tidak ada data</td></tr>';
+
+      // Pagination tabel detail
+      const totalPages = Math.max(1, Math.ceil(rows.length / AppState.payPageSize));
+      if (AppState.payPage > totalPages) AppState.payPage = 1;
+      const start = (AppState.payPage - 1) * AppState.payPageSize;
+      const slice = rows.slice(start, start + AppState.payPageSize);
+
+      document.getElementById('payPaginationInfo').textContent = `Menampilkan ${slice.length} dari ${rows.length} baris`;
+      document.getElementById('payTxTableBody').innerHTML = slice.map(r => `
+        <tr>
+          <td class="mono">${Utils.esc(r.date)}</td>
+          <td class="mono">${Utils.esc(r.pos)}</td>
+          <td><span class="badge badge-purple">${Utils.esc(r.payment)}</span></td>
+          <td>${Utils.esc(r.type2)}</td>
+          <td style="font-size:12px;color:var(--text-secondary);">${Utils.esc(r.bank || r.issuer)}</td>
+          <td class="mono">${Utils.rp(r.amount)}</td>
+        </tr>
+      `).join('') || '<tr><td colspan="6" style="text-align:center;">Tidak ada transaksi cocok</td></tr>';
+
+      document.getElementById('payPagination').innerHTML = `
+        <button class="btn btn-secondary btn-sm" ${AppState.payPage <= 1 ? 'disabled' : ''} onclick="App.setPayPage(${AppState.payPage - 1})">Prev</button>
+        <span style="padding:6px 10px;font-size:12px;">Hal ${AppState.payPage} / ${totalPages}</span>
+        <button class="btn btn-secondary btn-sm" ${AppState.payPage >= totalPages ? 'disabled' : ''} onclick="App.setPayPage(${AppState.payPage + 1})">Next</button>
+      `;
+      AppState._lastFilteredPayments = rows;
+    },
+
+    stock() {
+      const items = AppState.raw.stock;
+      if (!items || items.length === 0) {
+        document.getElementById('stockEmptyState').style.display = 'block';
+        document.getElementById('stockMainContent').style.display = 'none';
+        return;
+      }
+      document.getElementById('stockEmptyState').style.display = 'none';
+      document.getElementById('stockMainContent').style.display = 'block';
+
+      const classify = it => it.currentStock <= 0 ? 'Out of Stock' : (it.currentStock <= it.minStock ? 'Low Stock' : 'In Stock');
+      const enriched = items.map(it => ({ ...it, status: classify(it) }));
+
+      document.getElementById('stockKpiGrid').innerHTML = [
+        { l: 'Total SKU', v: enriched.length },
+        { l: 'In Stock', v: enriched.filter(i => i.status === 'In Stock').length },
+        { l: 'Low Stock', v: enriched.filter(i => i.status === 'Low Stock').length },
+        { l: 'Out of Stock', v: enriched.filter(i => i.status === 'Out of Stock').length }
+      ].map(k => `<div class="kpi-card"><div class="kpi-label">${k.l}</div><div class="kpi-value mono" style="margin-top:6px;">${k.v}</div></div>`).join('');
+
+      const q = (document.getElementById('stockSearchInput').value || '').toLowerCase().trim();
+      const stF = document.getElementById('stockStatusFilter').value;
+      const filtered = enriched.filter(i => {
+        if (stF !== 'ALL' && i.status !== stF) return false;
+        if (q && !`${i.sku} ${i.productName} ${i.category}`.toLowerCase().includes(q)) return false;
+        return true;
+      });
+
+      document.getElementById('stockTableBody').innerHTML = filtered.map(i => {
+        const bCls = i.status === 'In Stock' ? 'badge-success' : i.status === 'Low Stock' ? 'badge-warning' : 'badge-danger';
+        return `<tr>
+          <td class="mono">${Utils.esc(i.sku)}</td>
+          <td><strong>${Utils.esc(i.productName)}</strong></td>
+          <td>${Utils.esc(i.category)}</td>
+          <td class="mono">${i.currentStock}</td>
+          <td class="mono">${i.minStock}</td>
+          <td><span class="badge ${bCls}">${i.status}</span></td>
+          <td style="font-size:12px;color:var(--text-secondary);">${Utils.esc(i.lastUpdated)}</td>
+          <td>
+            <button class="btn btn-secondary btn-sm" onclick="App.editStock('${Utils.esc(i.sku)}')">Edit</button>
+            <button class="btn btn-danger btn-sm" onclick="App.deleteStock('${Utils.esc(i.sku)}')">Hapus</button>
+          </td>
+        </tr>`;
+      }).join('') || '<tr><td colspan="8" style="text-align:center;">Tidak ada item stok cocok</td></tr>';
+    },
+
+    target() {
+      const ym = document.getElementById('tgtPeriode').value || CalcEngine.getAvailableMonths()[0];
+      document.getElementById('tgtPeriode').value = ym;
+      const t = CalcEngine.getTargetForMonth(ym);
+      document.getElementById('tgtStoreAmount').value = t.storeTarget || '';
+      document.getElementById('tgtOpDays').value = t.operationalDays || 31;
+      document.getElementById('tgtHolidays').value = t.holidays || 0;
+
+      const effDays = Math.max(1, (t.operationalDays || 31) - (t.holidays || 0));
+      const dailyAvg = (t.storeTarget || 0) / effDays;
+      document.getElementById('targetPreviewStats').innerHTML = `
+        <div class="kpi-card"><div class="kpi-label">Target Bulanan (${Utils.monthLabel(ym)})</div><div class="kpi-value mono">${Utils.rp(t.storeTarget)}</div></div>
+        <div class="kpi-card"><div class="kpi-label">Hari Operasional Efektif</div><div class="kpi-value mono">${effDays} Hari</div></div>
+        <div class="kpi-card"><div class="kpi-label">Rata-Rata Target Harian</div><div class="kpi-value mono">${Utils.rp(dailyAvg)}</div></div>
+      `;
+
+      document.getElementById('targetHistoryBody').innerHTML = AppState.raw.targetHistory.map(h => `
+        <tr>
+          <td style="font-size:12px;">${Utils.esc(h.changedAt)}</td>
+          <td class="mono">${Utils.esc(h.periode)}</td>
+          <td class="mono">${Utils.rp(h.oldTarget)}</td>
+          <td class="mono">${Utils.rp(h.newTarget)}</td>
+          <td class="mono">${h.operationalDays}</td>
+          <td>${Utils.esc(h.changedBy)}</td>
+          <td>${Utils.esc(h.reason)}</td>
+        </tr>
+      `).join('') || '<tr><td colspan="7" style="text-align:center;color:var(--text-muted);">Belum ada histori perubahan target</td></tr>';
+    },
+
+    staffAdmin() {
+      const q = (document.getElementById('staffAdminSearch').value || '').toLowerCase().trim();
+      const rows = AppState.raw.staff.filter(s => !q || `${s.id} ${s.nik} ${s.nama}`.toLowerCase().includes(q));
+      document.getElementById('staffAdminTableBody').innerHTML = rows.map(s => `
+        <tr>
+          <td>
+            <div style="display:flex;align-items:center;gap:10px;">
+              ${s.photoUrl ? `<img src="${Utils.esc(s.photoUrl)}" class="staff-avatar" style="width:36px;height:36px;">` : `<div class="staff-avatar" style="width:36px;height:36px;font-size:13px;">${Utils.initials(s.nama)}</div>`}
+              <div><strong>${Utils.esc(s.nama)}</strong><div style="font-size:11.5px;color:var(--text-secondary);">${Utils.esc(s.email || '-')}</div></div>
+            </div>
+          </td>
+          <td class="mono" style="font-size:12px;">${Utils.esc(s.id)}<br><span style="color:var(--text-muted);">${Utils.esc(s.nik)}</span></td>
+          <td>${Utils.esc(s.posisi)}</td>
+          <td><span class="badge ${s.status === 'Aktif' ? 'badge-success' : 'badge-danger'}">${s.status}</span></td>
+          <td class="mono">${s.weight}%</td>
+          <td class="mono">${Utils.rp(s.target)}</td>
+          <td>
+            <button class="btn btn-secondary btn-sm" onclick="App.editStaff('${Utils.esc(s.id)}')">Edit</button>
+            <button class="btn btn-danger btn-sm" onclick="App.deleteStaff('${Utils.esc(s.id)}','${Utils.esc(s.nama)}')">Hapus</button>
+          </td>
+        </tr>
+      `).join('');
+    },
+
+    dataManagement() {
+      document.getElementById('importHistoryBody').innerHTML = AppState.raw.importHistory.map(im => `
+        <tr>
+          <td style="font-size:12px;">${Utils.esc(im.importedAt)}</td>
+          <td>${Utils.esc(im.fileName)}</td>
+          <td>${Utils.esc(im.targetSheet)}</td>
+          <td><span class="badge badge-info">${Utils.esc(im.mode)}</span></td>
+          <td class="mono">${im.totalRows}</td>
+          <td class="mono">${im.insertedRows}</td>
+          <td class="mono">${im.skippedDuplicates}</td>
+          <td>${Utils.esc(im.importedBy)}</td>
+        </tr>
+      `).join('') || '<tr><td colspan="8" style="text-align:center;color:var(--text-muted);">Belum ada riwayat import</td></tr>';
+    },
+
+    settings() {
+      const s = AppState.raw.settings;
+      document.getElementById('setStoreName').value = s.store_name || 'IBOX LIPPO PLAZA KENDARI';
+      document.getElementById('setDefaultMetric').value = s.default_metric || 'gross';
+      document.getElementById('setEstMode').value = s.estimation_mode || 'calendar';
+      document.getElementById('setAutoRefresh').value = s.auto_refresh_sec || '0';
+    }
+  };
+
+  /**
+   * ==========================================================================
+   * 6. APP CONTROLLER, GLOBAL SEARCH, EXCEL UPLOAD & EVENT HANDLERS
+   * ==========================================================================
+   */
+  const App = {
+    init() {
+      lucide.createIcons();
+      this.initLenis();
+      this.bindEvents();
+      this.fetchData();
+    },
+
+    initLenis() {
+      if (window.Lenis && !window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+        const lenis = new Lenis({ duration: 1.05, smoothWheel: true });
+        const raf = time => { lenis.raf(time); requestAnimationFrame(raf); };
+        requestAnimationFrame(raf);
+      }
+    },
+
+    navigate(page) {
+      AppState.activePage = page;
+      document.querySelectorAll('.nav-item').forEach(btn => btn.classList.toggle('active', btn.dataset.page === page));
+      document.querySelectorAll('.page-view').forEach(sec => sec.classList.toggle('active', sec.id === 'page-' + page));
+      document.getElementById('sidebar').classList.remove('mobile-open');
+      document.getElementById('sidebarOverlay').classList.remove('open');
+      this.renderCurrentPage();
+      const targetEl = document.getElementById('page-' + page);
+      if (window.gsap && targetEl) gsap.fromTo(targetEl, { opacity: 0, y: 12 }, { opacity: 1, y: 0, duration: 0.28, ease: 'power2.out' });
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    },
+
+    renderCurrentPage() {
+      const p = AppState.activePage;
+      if (p === 'dashboard') Renderers.dashboard();
+      else if (p === 'performance') Renderers.performance();
+      else if (p === 'staff') Renderers.staff();
+      else if (p === 'payment') Renderers.payment();
+      else if (p === 'stock') Renderers.stock();
+      else if (p === 'target') Renderers.target();
+      else if (p === 'staff-admin') Renderers.staffAdmin();
+      else if (p === 'data-management') Renderers.dataManagement();
+      else if (p === 'settings') Renderers.settings();
+      lucide.createIcons();
+    },
+
+    fetchData() {
+      if (AppState.isLoading) {
+        UI.toast('Sinkronisasi sebelumnya masih berjalan...', 'warning');
+        return;
+      }
+      AppState.isLoading = true;
+      UI.setSyncState('loading', 'Menyinkronkan...');
+
+      google.script.run
+        .withSuccessHandler(res => {
+          AppState.isLoading = false;
+          AppState.raw = res;
+          AppState.metric = res.settings.default_metric || AppState.metric;
+          document.getElementById('metricToggleLabel').textContent = 'Metrik: ' + (AppState.metric === 'srp' ? 'SRP' : 'Gross');
+          document.getElementById('adminEmailText').textContent = res.userEmail || 'Administrator';
+          UI.setSyncState('ok', 'Sync: ' + (res.lastSync || '').slice(11, 16));
+          Renderers.populateSelectors();
+          this.updateNotifications();
+          this.setupAutoRefresh();
+          this.renderCurrentPage();
+          UI.toast('Data berhasil disinkronkan dari Google Sheets.', 'success');
+        })
+        .withFailureHandler(err => {
+          AppState.isLoading = false;
+          UI.setSyncState('error', 'Gagal Sync');
+          UI.toast('Gagal memuat data: ' + err.message, 'error');
+        })
+        .getDashboardPayload();
+    },
+
+    setupAutoRefresh() {
+      if (AppState.autoRefreshTimer) clearInterval(AppState.autoRefreshTimer);
+      const sec = Number(AppState.raw.settings.auto_refresh_sec || 0);
+      if (sec > 0) {
+        AppState.autoRefreshTimer = setInterval(() => this.fetchData(), sec * 1000);
+      }
+    },
+
+    updateNotifications() {
+      const alerts = [];
+      const ym = CalcEngine.getAvailableMonths()[0];
+      const m = CalcEngine.computeStoreMetrics(AppState.raw.sales.filter(s => s.date.startsWith(ym)), ym);
+      if (m.achPct < 75 && m.monthlyTarget > 0) alerts.push(`Achievement ${Utils.monthLabel(ym)} masih ${Utils.pct(m.achPct)} (Kritis).`);
+      const lowStock = AppState.raw.stock.filter(i => i.currentStock <= i.minStock).length;
+      if (lowStock > 0) alerts.push(`${lowStock} produk stok menipis / habis.`);
+      if (AppState.raw.stock.length === 0) alerts.push('Data stok di sheet Stock masih kosong.');
+
+      const badge = document.getElementById('notifBadge');
+      badge.textContent = alerts.length;
+      badge.style.display = alerts.length ? 'flex' : 'none';
+      document.getElementById('notifList').innerHTML = alerts.length
+        ? alerts.map(a => `<div style="padding:8px 10px;border-bottom:1px solid var(--border-color);font-size:12.5px;">${Utils.esc(a)}</div>`).join('')
+        : '<div style="padding:12px;text-align:center;color:var(--text-muted);font-size:12.5px;">Tidak ada notifikasi baru</div>';
+    },
+
+    setPayPage(p) {
+      AppState.payPage = Math.max(1, p);
+      Renderers.payment();
+    },
+
+    editStaff(id) {
+      const s = AppState.raw.staff.find(x => x.id === id);
+      if (!s) return;
+      document.getElementById('staffModalTitle').textContent = 'Edit Staff';
+      document.getElementById('staffId').value = s.id;
+      document.getElementById('staffNama').value = s.nama;
+      document.getElementById('staffNik').value = s.nik;
+      document.getElementById('staffPosisi').value = s.posisi;
+      document.getElementById('staffStatus').value = s.status;
+      document.getElementById('staffWeight').value = s.weight;
+      document.getElementById('staffTarget').value = s.target;
+      document.getElementById('staffEmail').value = s.email;
+      document.getElementById('staffPhotoUrl').value = s.photoUrl;
+      if (s.photoUrl) {
+        document.getElementById('staffPhotoPreview').src = s.photoUrl;
+        document.getElementById('staffPhotoPreview').style.display = 'block';
+        document.getElementById('staffPhotoPlaceholder').style.display = 'none';
+      } else {
+        document.getElementById('staffPhotoPreview').style.display = 'none';
+        document.getElementById('staffPhotoPlaceholder').style.display = 'flex';
+        document.getElementById('staffPhotoPlaceholder').textContent = Utils.initials(s.nama);
+      }
+      document.getElementById('staffModal').classList.add('open');
+    },
+
+    deleteStaff(id, nama) {
+      UI.confirm('Hapus Staff', `Yakin ingin menghapus staff "${nama}"? Histori transaksi lama tidak akan hilang.`, () => {
+        google.script.run.withSuccessHandler(r => { UI.toast(r.message, 'success'); this.fetchData(); })
+          .withFailureHandler(e => UI.toast(e.message, 'error')).deleteStaffMember(id);
+      });
+    },
+
+    editStock(sku) {
+      const it = AppState.raw.stock.find(x => x.sku === sku);
+      if (!it) return;
+      document.getElementById('stockSku').value = it.sku;
+      document.getElementById('stockName').value = it.productName;
+      document.getElementById('stockCategory').value = it.category;
+      document.getElementById('stockCurrent').value = it.currentStock;
+      document.getElementById('stockMin').value = it.minStock;
+      document.getElementById('stockDos').value = it.targetDos;
+      document.getElementById('stockModal').classList.add('open');
+    },
+
+    deleteStock(sku) {
+      UI.confirm('Hapus Item Stok', `Hapus SKU "${sku}" dari sheet Stock?`, () => {
+        google.script.run.withSuccessHandler(r => { UI.toast(r.message, 'success'); this.fetchData(); })
+          .withFailureHandler(e => UI.toast(e.message, 'error')).deleteStockItem(sku);
+      });
+    },
+
+    runGlobalSearch(q) {
+      const dd = document.getElementById('globalSearchDropdown');
+      const clearBtn = document.getElementById('globalSearchClear');
+      clearBtn.style.display = q ? 'block' : 'none';
+      if (!q || q.length < 2) { dd.classList.remove('open'); return; }
+      const term = q.toLowerCase();
+      const results = [];
+
+      AppState.raw.staff.filter(s => s.nama.toLowerCase().includes(term)).slice(0, 4).forEach(s => {
+        results.push({ cat: 'Staff', title: s.nama, sub: `${s.posisi} • ${s.status}`, page: 'staff' });
+      });
+      AppState.raw.sales.filter(s => s.pos.toLowerCase().includes(term) || s.article.toLowerCase().includes(term)).slice(0, 5).forEach(s => {
+        results.push({ cat: 'Transaksi & Produk', title: s.pos + ' — ' + s.article, sub: `${s.date} • ${Utils.rp(CalcEngine.getMetricVal(s))}`, page: 'performance' });
+      });
+      AppState.raw.payments.filter(p => p.pos.toLowerCase().includes(term) || p.type2.toLowerCase().includes(term)).slice(0, 4).forEach(p => {
+        results.push({ cat: 'Payment', title: p.pos + ' (' + p.type2 + ')', sub: `${p.date} • ${Utils.rp(p.amount)}`, page: 'payment' });
+      });
+      AppState.raw.stock.filter(st => st.sku.toLowerCase().includes(term) || st.productName.toLowerCase().includes(term)).slice(0, 4).forEach(st => {
+        results.push({ cat: 'Stok', title: st.productName, sub: `SKU: ${st.sku} • Sisa: ${st.currentStock}`, page: 'stock' });
+      });
+
+      if (!results.length) {
+        dd.innerHTML = '<div style="padding:18px;text-align:center;color:var(--text-muted);font-size:13px;">Data tidak ditemukan untuk "' + Utils.esc(q) + '"</div>';
+      } else {
+        const grouped = {};
+        results.forEach(r => { grouped[r.cat] = grouped[r.cat] || []; grouped[r.cat].push(r); });
+        dd.innerHTML = Object.keys(grouped).map(cat =>
+          `<div class="search-cat">${cat}</div>` +
+          grouped[cat].map(it => `<div class="search-item" data-nav="${it.page}"><div><div class="search-item-title">${Utils.esc(it.title)}</div><div class="search-item-sub">${Utils.esc(it.sub)}</div></div><i data-lucide="arrow-right" style="width:14px;height:14px;color:var(--text-muted);"></i></div>`).join('')
+        ).join('');
+      }
+      dd.classList.add('open');
+      lucide.createIcons();
+    },
+
+    bindEvents() {
+      // Sidebar & Nav
+      document.querySelectorAll('.nav-item').forEach(btn => btn.addEventListener('click', () => this.navigate(btn.dataset.page)));
+      document.getElementById('sidebarToggle').addEventListener('click', () => document.getElementById('sidebar').classList.toggle('collapsed'));
+      document.getElementById('mobileMenuBtn').addEventListener('click', () => {
+        document.getElementById('sidebar').classList.add('mobile-open');
+        document.getElementById('sidebarOverlay').classList.add('open');
+      });
+      document.getElementById('sidebarOverlay').addEventListener('click', () => {
+        document.getElementById('sidebar').classList.remove('mobile-open');
+        document.getElementById('sidebarOverlay').classList.remove('open');
+      });
+
+      // Navbar controls
+      document.getElementById('refreshDataBtn').addEventListener('click', () => this.fetchData());
+      document.getElementById('metricToggleBtn').addEventListener('click', () => {
+        AppState.metric = AppState.metric === 'gross' ? 'srp' : 'gross';
+        document.getElementById('metricToggleLabel').textContent = 'Metrik: ' + (AppState.metric === 'srp' ? 'SRP' : 'Gross');
+        this.renderCurrentPage();
+      });
+      document.getElementById('notifBtn').addEventListener('click', () => document.getElementById('notifDropdown').classList.toggle('open'));
+
+      // Global Search
+      const searchIn = document.getElementById('globalSearchInput');
+      searchIn.addEventListener('input', Utils.debounce(e => this.runGlobalSearch(e.target.value), 250));
+      document.getElementById('globalSearchClear').addEventListener('click', () => { searchIn.value = ''; this.runGlobalSearch(''); });
+      document.getElementById('globalSearchDropdown').addEventListener('click', e => {
+        const item = e.target.closest('.search-item');
+        if (item) { this.navigate(item.dataset.nav); document.getElementById('globalSearchDropdown').classList.remove('open'); }
+      });
+
+      // Dashboard filters
+      document.getElementById('dashPeriodMode').addEventListener('change', e => {
+        document.getElementById('dashCustomDates').style.display = e.target.value === 'custom' ? 'flex' : 'none';
+        document.getElementById('dashMonthSelect').style.display = e.target.value === 'monthly' ? 'inline-block' : 'none';
+        Renderers.dashboard();
+      });
+      ['dashMonthSelect', 'dashStartDate', 'dashEndDate', 'dashStaffFilter'].forEach(id => {
+        document.getElementById(id).addEventListener('change', () => Renderers.dashboard());
+      });
+      document.getElementById('dashResetFilterBtn').addEventListener('click', () => {
+        document.getElementById('dashPeriodMode').value = 'monthly';
+        document.getElementById('dashCustomDates').style.display = 'none';
+        document.getElementById('dashMonthSelect').style.display = 'inline-block';
+        document.getElementById('dashStaffFilter').value = 'ALL';
+        Renderers.dashboard();
+      });
+      document.getElementById('dashPrintBtn').addEventListener('click', () => window.print());
+      document.getElementById('perfPrintBtn').addEventListener('click', () => window.print());
+
+      document.getElementById('dashExportCsvBtn').addEventListener('click', () => {
+        const ym = document.getElementById('dashMonthSelect').value;
+        const rows = AppState.raw.sales.filter(s => s.date.startsWith(ym));
+        Utils.exportCsv(`sales_${ym}.csv`, ['POS', 'Date', 'ERO', 'Article', 'Cat Apple', 'Qty', 'SRP', 'Gross'],
+          rows.map(r => [r.pos, r.date, r.ero, r.article, r.catApple, r.qty, r.srp, r.gross]));
+      });
+      document.getElementById('perfExportCsvBtn').addEventListener('click', () => document.getElementById('dashExportCsvBtn').click());
+
+      // Performance & Staff filters
+      ['perfMonthSelect', 'perfStaffFilter'].forEach(id => document.getElementById(id).addEventListener('change', () => Renderers.performance()));
+      document.getElementById('staffMonthSelect').addEventListener('change', () => Renderers.staff());
+
+      // Payment filters & export
+      ['payStartDate', 'payEndDate', 'payMethodFilter', 'paySortSelect'].forEach(id => document.getElementById(id).addEventListener('change', () => { AppState.payPage = 1; Renderers.payment(); }));
+      document.getElementById('paySearchInput').addEventListener('input', Utils.debounce(() => { AppState.payPage = 1; Renderers.payment(); }, 250));
+      document.getElementById('payExportCsvBtn').addEventListener('click', () => {
+        const rows = AppState._lastFilteredPayments || [];
+        Utils.exportCsv('payment_report.csv', ['Date', 'POS', 'PAYMENT', 'TYPE 2', 'Bank', 'Amount'], rows.map(r => [r.date, r.pos, r.payment, r.type2, r.bank, r.amount]));
+      });
+      document.getElementById('payExportXlsxBtn').addEventListener('click', () => {
+        const rows = AppState._lastFilteredPayments || [];
+        Utils.exportXlsx('payment_report.xlsx', 'Data Payment', ['Date', 'POS', 'PAYMENT', 'TYPE 2', 'Bank', 'Amount'], rows.map(r => [r.date, r.pos, r.payment, r.type2, r.bank, r.amount]));
+      });
+
+      // Stock modals & filters
+      ['addStockBtn', 'emptyAddStockBtn'].forEach(id => document.getElementById(id).addEventListener('click', () => {
+        document.getElementById('stockForm').reset();
+        document.getElementById('stockModal').classList.add('open');
+      }));
+      ['closeStockModal', 'cancelStockBtn'].forEach(id => document.getElementById(id).addEventListener('click', () => document.getElementById('stockModal').classList.remove('open')));
+      document.getElementById('stockForm').addEventListener('submit', e => {
+        e.preventDefault();
+        const payload = {
+          sku: document.getElementById('stockSku').value,
+          productName: document.getElementById('stockName').value,
+          category: document.getElementById('stockCategory').value,
+          currentStock: document.getElementById('stockCurrent').value,
+          minStock: document.getElementById('stockMin').value,
+          targetDos: document.getElementById('stockDos').value
+        };
+        google.script.run.withSuccessHandler(r => {
+          document.getElementById('stockModal').classList.remove('open');
+          UI.toast(r.message, 'success');
+          this.fetchData();
+        }).withFailureHandler(err => UI.toast(err.message, 'error')).saveStockItem(payload);
+      });
+      ['stockSearchInput', 'stockStatusFilter'].forEach(id => document.getElementById(id).addEventListener('input', () => Renderers.stock()));
+      document.getElementById('stockExportCsvBtn').addEventListener('click', () => {
+        Utils.exportCsv('stock_report.csv', ['SKU', 'Product Name', 'Category', 'Current Stock', 'Min Stock', 'Last Updated'],
+          AppState.raw.stock.map(i => [i.sku, i.productName, i.category, i.currentStock, i.minStock, i.lastUpdated]));
+      });
+
+      // Target Management
+      document.getElementById('tgtPeriode').addEventListener('change', () => Renderers.target());
+      document.getElementById('targetForm').addEventListener('submit', e => {
+        e.preventDefault();
+        const payload = {
+          periode: document.getElementById('tgtPeriode').value,
+          storeTarget: document.getElementById('tgtStoreAmount').value,
+          operationalDays: document.getElementById('tgtOpDays').value,
+          holidays: document.getElementById('tgtHolidays').value,
+          reason: document.getElementById('tgtReason').value,
+          syncStaffTargets: document.getElementById('tgtSyncStaff').checked
+        };
+        UI.confirm('Simpan Target Baru', `Simpan target periode ${payload.periode} sebesar ${Utils.rp(payload.storeTarget)}?`, () => {
+          google.script.run.withSuccessHandler(r => { UI.toast(r.message, 'success'); this.fetchData(); })
+            .withFailureHandler(err => UI.toast(err.message, 'error')).saveTargetConfig(payload);
+        });
+      });
+
+      // Staff Admin Modal
+      document.getElementById('addStaffBtn').addEventListener('click', () => {
+        document.getElementById('staffForm').reset();
+        document.getElementById('staffId').value = '';
+        document.getElementById('staffPhotoUrl').value = '';
+        document.getElementById('staffPhotoPreview').style.display = 'none';
+        document.getElementById('staffPhotoPlaceholder').style.display = 'flex';
+        document.getElementById('staffModalTitle').textContent = 'Tambah Staff Baru';
+        document.getElementById('staffModal').classList.add('open');
+      });
+      ['closeStaffModal', 'cancelStaffBtn'].forEach(id => document.getElementById(id).addEventListener('click', () => document.getElementById('staffModal').classList.remove('open')));
+      document.getElementById('staffAdminSearch').addEventListener('input', Utils.debounce(() => Renderers.staffAdmin(), 200));
+
+      document.getElementById('staffForm').addEventListener('submit', e => {
+        e.preventDefault();
+        const fileInput = document.getElementById('staffPhotoFile');
+        const payload = {
+          id: document.getElementById('staffId').value,
+          nik: document.getElementById('staffNik').value,
+          nama: document.getElementById('staffNama').value,
+          posisi: document.getElementById('staffPosisi').value,
+          status: document.getElementById('staffStatus').value,
+          weight: document.getElementById('staffWeight').value,
+          target: document.getElementById('staffTarget').value,
+          email: document.getElementById('staffEmail').value,
+          photoUrl: document.getElementById('staffPhotoUrl').value
+        };
+        google.script.run.withSuccessHandler(res => {
+          if (fileInput.files && fileInput.files[0]) {
+            const file = fileInput.files[0];
+            const reader = new FileReader();
+            reader.onload = ev => {
+              const base64 = ev.target.result.split(',')[1];
+              google.script.run.withSuccessHandler(() => {
+                document.getElementById('staffModal').classList.remove('open');
+                UI.toast('Staff & foto berhasil disimpan ke Google Drive.', 'success');
+                this.fetchData();
+              }).withFailureHandler(err => UI.toast('Staff tersimpan, tapi upload foto gagal: ' + err.message, 'warning'))
+                .uploadStaffPhoto({ staffId: res.id, mimeType: file.type, base64Data: base64 });
+            };
+            reader.readAsDataURL(file);
+          } else {
+            document.getElementById('staffModal').classList.remove('open');
+            UI.toast(res.message, 'success');
+            this.fetchData();
+          }
+        }).withFailureHandler(err => UI.toast(err.message, 'error')).saveStaffMember(payload);
+      });
+
+      // Settings
+      document.getElementById('settingsForm').addEventListener('submit', e => {
+        e.preventDefault();
+        const payload = {
+          store_name: document.getElementById('setStoreName').value,
+          default_metric: document.getElementById('setDefaultMetric').value,
+          estimation_mode: document.getElementById('setEstMode').value,
+          auto_refresh_sec: document.getElementById('setAutoRefresh').value
+        };
+        google.script.run.withSuccessHandler(r => { UI.toast(r.message, 'success'); this.fetchData(); })
+          .withFailureHandler(err => UI.toast(err.message, 'error')).saveAppSettings(payload);
+      });
+      document.getElementById('setupDbBtn').addEventListener('click', () => {
+        google.script.run.withSuccessHandler(r => UI.toast(r.message, 'success'))
+          .withFailureHandler(e => UI.toast(e.message, 'error')).setupDatabase();
+      });
+
+      // Excel Upload & Preview
+      document.getElementById('excelFileInput').addEventListener('change', e => {
+        const file = e.target.files[0];
+        if (!file) return;
+        if (file.size > 10 * 1024 * 1024) { UI.toast('Ukuran file maksimal 10 MB.', 'error'); return; }
+        const reader = new FileReader();
+        reader.onload = ev => {
+          try {
+            const wb = XLSX.read(new Uint8Array(ev.target.result), { type: 'array' });
+            const ws = wb.Sheets[wb.SheetNames[0]];
+            const json = XLSX.utils.sheet_to_json(ws, { defval: '' });
+            if (!json.length) { UI.toast('File Excel kosong.', 'warning'); return; }
+            const headers = Object.keys(json[0]);
+            AppState.excelStaging = { fileName: file.name, rows: json };
+            document.getElementById('excelPreviewBox').style.display = 'block';
+            document.getElementById('excelValidSummary').innerHTML = `
+              <span class="badge badge-info">Sheet: ${Utils.esc(wb.SheetNames[0])}</span>
+              <span class="badge badge-success">Total Baris Valid: ${json.length}</span>
+              <span class="badge badge-purple">Kolom Terdeteksi: ${headers.length}</span>
+            `;
+            const preview = json.slice(0, 8);
+            document.getElementById('excelPreviewTable').innerHTML = `<thead><tr>${headers.slice(0, 8).map(h => `<th>${Utils.esc(h)}</th>`).join('')}</tr></thead>
+              <tbody>${preview.map(r => `<tr>${headers.slice(0, 8).map(h => `<td>${Utils.esc(r[h])}</td>`).join('')}</tr>`).join('')}</tbody>`;
+          } catch (err) {
+            UI.toast('Gagal membaca file Excel: ' + err.message, 'error');
+          }
+        };
+        reader.readAsArrayBuffer(file);
+      });
+      document.getElementById('cancelImportBtn').addEventListener('click', () => {
+        AppState.excelStaging = null;
+        document.getElementById('excelFileInput').value = '';
+        document.getElementById('excelPreviewBox').style.display = 'none';
+      });
+      document.getElementById('confirmImportBtn').addEventListener('click', () => {
+        if (!AppState.excelStaging) return;
+        const targetSheet = document.getElementById('excelTargetSheet').value;
+        const mode = document.getElementById('excelImportMode').value;
+        UI.confirm('Konfirmasi Import Data', `Import ${AppState.excelStaging.rows.length} baris ke sheet "${targetSheet}" dengan mode "${mode}"?`, () => {
+          google.script.run.withSuccessHandler(r => {
+            UI.toast(r.message, 'success');
+            document.getElementById('cancelImportBtn').click();
+            this.fetchData();
+          }).withFailureHandler(err => UI.toast(err.message, 'error')).importExcelData({
+            targetSheet, mode, fileName: AppState.excelStaging.fileName, rows: AppState.excelStaging.rows
+          });
+        });
+      });
+
+      // Confirm Modal buttons
+      ['confirmCancelBtn', 'confirmCancelIcon'].forEach(id => document.getElementById(id).addEventListener('click', () => document.getElementById('confirmModal').classList.remove('open')));
+      document.getElementById('confirmOkBtn').addEventListener('click', () => {
+        document.getElementById('confirmModal').classList.remove('open');
+        if (typeof AppState.confirmCallback === 'function') AppState.confirmCallback();
+      });
+    }
+  };
+
+  window.App = App;
+  document.addEventListener('DOMContentLoaded', () => App.init());
+})();
+</script>
