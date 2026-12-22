@@ -1,479 +1,269 @@
 <!DOCTYPE html>
-<html lang="id" class="dark">
+<html lang="id">
 <head>
-  <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Executive Store Dashboard Report — Sleek Dark Mode</title>
-  <meta name="description" content="Dashboard Report interaktif untuk monitoring Sales MTD, Estimasi, GAP, Performance Store, Staff, Payment, dan Monitoring Stock." />
+  <meta charset="UTF-8">
+  <title>iBox BI Dashboard — Performance & Analytics</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
 
-  <!-- Google Fonts -->
-  <link rel="preconnect" href="https://fonts.googleapis.com" />
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
-
-  <!-- Icons (Lucide) -->
+  <!-- CDN Libraries (Tanpa Node.js / Build Tools) -->
   <script src="https://unpkg.com/lucide@latest"></script>
-
-  <!-- Chart.js -->
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.4/dist/chart.umd.min.js"></script>
-
-  <!-- SheetJS (Excel Parser) -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/gsap/3.12.5/gsap.min.js"></script>
+  <script src="https://unpkg.com/lenis@1.1.13/dist/lenis.min.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
 
-  <!-- GSAP + ScrollTrigger -->
-  <script src="https://cdn.jsdelivr.net/npm/gsap@3.12.5/dist/gsap.min.js"></script>
-  <script src="https://cdn.jsdelivr.net/npm/gsap@3.12.5/dist/ScrollTrigger.min.js"></script>
-
-  <!-- Lenis Smooth Scroll -->
-  <script src="https://unpkg.com/lenis@1.1.14/dist/lenis.min.js"></script>
-
-  <!-- Relative CSS Path for GitHub Pages -->
-  <link rel="stylesheet" href="./style.css" />
+  <?!= include('Styles'); ?>
 </head>
 <body>
-  <!-- Mobile Backdrop -->
-  <div id="sidebarBackdrop" class="backdrop" aria-hidden="true"></div>
-  <div id="settingsBackdrop" class="backdrop" aria-hidden="true"></div>
-
-  <!-- Left Navigation Sidebar -->
-  <aside id="sidebar" class="sidebar" aria-label="Menu Utama">
-    <div class="sidebar-header">
-      <div class="brand">
-        <div class="brand-mark">
-          <i data-lucide="bar-chart-3"></i>
-        </div>
-        <div class="brand-text">
-          <span class="brand-title">StorePulse</span>
-          <span class="brand-sub">iBox Lippo Plaza Kendari</span>
-        </div>
-      </div>
-      <button id="closeSidebarBtn" class="icon-btn mobile-only" aria-label="Tutup Menu">
-        <i data-lucide="x"></i>
-      </button>
-    </div>
-
-    <div class="sidebar-section-label">NAVIGASI UTAMA</div>
-    <nav class="sidebar-nav">
-      <a href="#sec-dashboard" class="nav-item active" data-section="sec-dashboard">
-        <i data-lucide="layout-dashboard"></i>
-        <span>Dashboard</span>
-      </a>
-      <a href="#sec-performance" class="nav-item" data-section="sec-performance">
-        <i data-lucide="store"></i>
-        <span>Performance Store</span>
-      </a>
-      <a href="#sec-staff" class="nav-item" data-section="sec-staff">
-        <i data-lucide="users"></i>
-        <span>Staff</span>
-        <span class="nav-badge">5</span>
-      </a>
-      <a href="#sec-payment" class="nav-item" data-section="sec-payment">
-        <i data-lucide="credit-card"></i>
-        <span>Payment</span>
-      </a>
-      <a href="#sec-stock" class="nav-item" data-section="sec-stock">
-        <i data-lucide="package"></i>
-        <span>Monitoring Stock</span>
-      </a>
-    </nav>
-
-    <div class="sidebar-footer">
-      <div class="sync-card">
-        <div class="sync-row">
-          <span class="status-dot" id="dataSourceDot"></span>
-          <span id="dataSourceLabel" class="sync-label">Demo Data Aktif</span>
-        </div>
-        <p id="lastSyncTime" class="sync-time">Terakhir update: -</p>
-        <div class="month-filter-wrap">
-          <label for="monthFilter">Periode Laporan</label>
-          <select id="monthFilter" class="select-dark"></select>
-        </div>
-      </div>
-    </div>
-  </aside>
-
-  <!-- Main Wrapper -->
   <div class="app-shell">
-    <!-- Responsive Top Navbar -->
-    <header class="navbar">
-      <div class="navbar-left">
-        <button id="mobileMenuBtn" class="icon-btn mobile-only" aria-label="Buka Menu">
-          <i data-lucide="menu"></i>
-        </button>
-        <div class="page-breadcrumb">
-          <span class="crumb-root">Report</span>
-          <i data-lucide="chevron-right" class="crumb-sep"></i>
-          <span id="activeSectionTitle" class="crumb-active">Dashboard</span>
+    <div id="sidebarOverlay" class="sidebar-overlay"></div>
+
+    <!-- SIDEBAR -->
+    <aside id="sidebar" class="sidebar">
+      <div class="sidebar-header">
+        <div class="brand-wrap">
+          <div class="brand-logo">iB</div>
+          <div class="brand-text">
+            <h1>iBox BI Suite</h1>
+            <span>Lippo Plaza Kendari</span>
+          </div>
         </div>
-      </div>
-
-      <!-- Global Search Bar -->
-      <div class="search-wrapper">
-        <i data-lucide="search" class="search-icon"></i>
-        <input
-          type="search"
-          id="globalSearchInput"
-          class="search-input"
-          placeholder="Cari semua teks: staff, produk, payment, insight, SKU..."
-          autocomplete="off"
-        />
-        <span id="searchCountBadge" class="search-count hidden">0 hasil</span>
-        <button id="clearSearchBtn" class="search-clear hidden" aria-label="Bersihkan Pencarian">
-          <i data-lucide="x"></i>
-        </button>
-        <div id="searchResultsDropdown" class="search-dropdown hidden"></div>
-      </div>
-
-      <!-- Navbar Actions -->
-      <div class="navbar-actions">
-        <input type="file" id="excelFileInput" accept=".xlsx,.xls,.csv" class="hidden" />
-        <button id="uploadExcelBtn" class="btn btn-secondary" title="Upload File Excel (.xlsx / .csv)">
-          <i data-lucide="file-spreadsheet"></i>
-          <span class="btn-text">Upload Excel</span>
-        </button>
-        <button id="refreshSyncBtn" class="btn btn-secondary" title="Sinkronkan Data Google Sheets">
-          <i data-lucide="refresh-cw" id="refreshIcon"></i>
-          <span class="btn-text">Refresh</span>
-        </button>
-        <button id="openSettingsBtn" class="btn btn-primary" title="Setting Target & Staff">
-          <i data-lucide="sliders-horizontal"></i>
-          <span class="btn-text">Target &amp; Staff</span>
+        <button id="sidebarToggle" class="icon-btn desktop-only" title="Collapse / Expand Sidebar">
+          <i data-lucide="panel-left-close"></i>
         </button>
       </div>
-    </header>
 
-    <!-- Main Content -->
-    <main class="main-content">
-      <!-- SECTION 1: DASHBOARD -->
-      <section id="sec-dashboard" class="report-section searchable-section">
-        <div class="section-header">
-          <div>
-            <h1 class="section-title">Dashboard Executive Report</h1>
-            <p class="section-subtitle">Ringkasan pencapaian MTD, Estimasi akhir bulan, GAP, Trendline MoM &amp; DoD, serta Insight otomatis.</p>
-          </div>
-          <div class="insight-pill" id="overallInsightPill">
-            <i data-lucide="sparkles"></i>
-            <span id="overallInsightText">Menganalisis performa...</span>
-          </div>
+      <nav class="sidebar-nav">
+        <div class="nav-section-title">Analytics</div>
+        <button class="nav-item active" data-page="dashboard">
+          <i data-lucide="layout-dashboard"></i><span class="nav-label">Dashboard</span>
+        </button>
+        <button class="nav-item" data-page="performance">
+          <i data-lucide="trending-up"></i><span class="nav-label">Performance Store</span>
+        </button>
+        <button class="nav-item" data-page="staff">
+          <i data-lucide="users"></i><span class="nav-label">Staff</span>
+        </button>
+        <button class="nav-item" data-page="payment">
+          <i data-lucide="credit-card"></i><span class="nav-label">Payment</span>
+        </button>
+        <button class="nav-item" data-page="stock">
+          <i data-lucide="package"></i><span class="nav-label">Monitoring Stock</span>
+        </button>
+
+        <div class="nav-section-title">Management</div>
+        <button class="nav-item" data-page="target">
+          <i data-lucide="target"></i><span class="nav-label">Target Management</span>
+        </button>
+        <button class="nav-item" data-page="staff-admin">
+          <i data-lucide="user-cog"></i><span class="nav-label">Staff Management</span>
+        </button>
+        <button class="nav-item" data-page="data-management">
+          <i data-lucide="database"></i><span class="nav-label">Data Management</span>
+        </button>
+        <button class="nav-item" data-page="settings">
+          <i data-lucide="settings"></i><span class="nav-label">Settings</span>
+        </button>
+      </nav>
+
+      <div class="sidebar-footer">
+        <div style="font-size: 11px; color: var(--text-muted); text-align: center;">
+          <span class="nav-label">v2.0 • GAS + Sheets</span>
         </div>
+      </div>
+    </aside>
 
-        <!-- KPI Motion Cards -->
-        <div class="kpi-grid">
-          <article class="kpi-card motion-card" data-search="mtd sales omzet realita">
-            <div class="kpi-top">
-              <span class="kpi-label">MTD Sales (Realita)</span>
-              <span class="kpi-icon"><i data-lucide="trending-up"></i></span>
-            </div>
-            <div class="kpi-value mono" id="kpiMtd">Rp 0</div>
-            <div class="kpi-meta">
-              <span id="kpiQtyTx">0 Unit • 0 Transaksi</span>
-            </div>
-          </article>
-
-          <article class="kpi-card motion-card" data-search="estimasi proyeksi akhir bulan">
-            <div class="kpi-top">
-              <span class="kpi-label">Estimasi Akhir Bulan</span>
-              <span class="kpi-icon"><i data-lucide="compass"></i></span>
-            </div>
-            <div class="kpi-value mono" id="kpiEstimasi">Rp 0</div>
-            <div class="kpi-meta">
-              <span>Proyeksi run-rate harian</span>
-            </div>
-          </article>
-
-          <article class="kpi-card motion-card" data-search="persen estimasi achievement target">
-            <div class="kpi-top">
-              <span class="kpi-label">% Estimasi vs Target</span>
-              <span class="kpi-icon"><i data-lucide="target"></i></span>
-            </div>
-            <div class="kpi-value mono" id="kpiPctEstimasi">0%</div>
-            <div class="progress-track">
-              <div class="progress-fill" id="kpiProgressFill" style="width: 0%"></div>
-            </div>
-            <div class="kpi-meta">
-              <span id="kpiTargetLabel">Target: Rp 0</span>
-            </div>
-          </article>
-
-          <article class="kpi-card motion-card" data-search="gap selisih target daily harian">
-            <div class="kpi-top">
-              <span class="kpi-label">GAP &amp; Target Daily</span>
-              <span class="kpi-icon"><i data-lucide="activity"></i></span>
-            </div>
-            <div class="kpi-value mono" id="kpiGap">Rp 0</div>
-            <div class="kpi-meta">
-              <span id="kpiTargetDaily">Target Daily: Rp 0/hr</span>
-            </div>
-          </article>
-        </div>
-
-        <!-- Trendline Charts: MoM & DoD -->
-        <div class="charts-grid-2">
-          <div class="panel motion-card">
-            <div class="panel-header">
-              <div>
-                <h2 class="panel-title">Trendline MoM (Month-over-Month)</h2>
-                <p class="panel-subtitle">Perbandingan omzet bulanan vs target bulanan</p>
-              </div>
-              <span class="badge badge-cyan" id="momGrowthBadge">MoM: 0%</span>
-            </div>
-            <div class="chart-box">
-              <canvas id="momChart"></canvas>
-            </div>
-          </div>
-
-          <div class="panel motion-card">
-            <div class="panel-header">
-              <div>
-                <h2 class="panel-title">Trendline DoD (Day-over-Day)</h2>
-                <p class="panel-subtitle">Pergerakan sales harian vs Target Daily</p>
-              </div>
-              <span class="badge badge-emerald" id="dodAvgBadge">Avg/Hari: Rp 0</span>
-            </div>
-            <div class="chart-box">
-              <canvas id="dodChart"></canvas>
-            </div>
-          </div>
-        </div>
-      </section>
-
-      <!-- SECTION 2: PERFORMANCE STORE -->
-      <section id="sec-performance" class="report-section searchable-section">
-        <div class="section-header">
-          <div>
-            <h2 class="section-title">Performance Store &amp; Kategori</h2>
-            <p class="section-subtitle">Evaluasi MTD, Estimasi, %Estimasi, GAP, Target Daily, dan Kolom Insight otomatis per kategori.</p>
-          </div>
-        </div>
-
-        <div class="charts-grid-asym">
-          <div class="panel motion-card">
-            <div class="panel-header">
-              <div>
-                <h3 class="panel-title">Kontribusi Kategori Produk</h3>
-                <p class="panel-subtitle">Device, Accessories, Boltech, Operator</p>
-              </div>
-            </div>
-            <div class="chart-box chart-box-sm">
-              <canvas id="categoryChart"></canvas>
-            </div>
-          </div>
-
-          <div class="panel motion-card table-panel">
-            <div class="panel-header">
-              <div>
-                <h3 class="panel-title">Tabel Evaluasi Target &amp; Insight Otomatis</h3>
-                <p class="panel-subtitle">Penilaian otomatis berdasarkan realita MTD vs target proporsional</p>
-              </div>
-            </div>
-            <div class="table-responsive">
-              <table class="data-table" id="performanceTable">
-                <thead>
-                  <tr>
-                    <th>Kategori / Segmen</th>
-                    <th class="num">MTD</th>
-                    <th class="num">Target Daily</th>
-                    <th class="num">Estimasi</th>
-                    <th class="num">%Estimasi</th>
-                    <th class="num">GAP</th>
-                    <th>Insight Otomatis</th>
-                  </tr>
-                </thead>
-                <tbody id="performanceTableBody"></tbody>
-              </table>
-            </div>
-          </div>
-        </div>
-      </section>
-
-      <!-- SECTION 3: STAFF (5 ORANG + PHOTO UPLOAD) -->
-      <section id="sec-staff" class="report-section searchable-section">
-        <div class="section-header">
-          <div>
-            <h2 class="section-title">Performance Staff (5 ERO)</h2>
-            <p class="section-subtitle">Klik ikon kamera pada kartu staff untuk mengunggah foto profil (tersimpan otomatis di browser).</p>
-          </div>
-          <button id="manageStaffQuickBtn" class="btn btn-secondary btn-sm">
-            <i data-lucide="user-cog"></i>
-            <span>Edit Staff &amp; Target</span>
+    <!-- MAIN -->
+    <div class="main-wrapper">
+      <!-- NAVBAR -->
+      <header class="navbar">
+        <div class="nav-left">
+          <button id="mobileMenuBtn" class="icon-btn mobile-only" title="Menu">
+            <i data-lucide="menu"></i>
           </button>
-        </div>
-
-        <!-- 5 Staff Cards Grid -->
-        <div class="staff-grid" id="staffCardsGrid"></div>
-
-        <!-- Staff Leaderboard Chart -->
-        <div class="panel motion-card mt-20">
-          <div class="panel-header">
-            <div>
-              <h3 class="panel-title">Grafik Pencapaian Staff vs Target</h3>
-              <p class="panel-subtitle">Perbandingan kontribusi MTD seluruh staff aktif</p>
+          <div class="global-search-wrap">
+            <div class="global-search-box">
+              <i data-lucide="search" style="width:16px;height:16px;color:var(--text-muted);"></i>
+              <input id="globalSearchInput" type="text" placeholder="Cari staff, POS, produk, payment, stok, target..." autocomplete="off">
+              <button id="globalSearchClear" style="display:none;background:none;border:none;color:var(--text-muted);cursor:pointer;">
+                <i data-lucide="x" style="width:14px;height:14px;"></i>
+              </button>
             </div>
-          </div>
-          <div class="chart-box chart-box-sm">
-            <canvas id="staffChart"></canvas>
-          </div>
-        </div>
-      </section>
-
-      <!-- SECTION 4: PAYMENT -->
-      <section id="sec-payment" class="report-section searchable-section">
-        <div class="section-header">
-          <div>
-            <h2 class="section-title">Payment &amp; Settlement</h2>
-            <p class="section-subtitle">Analisis metode pembayaran dari sheet Data Payment (QRIS, Debit, Cicilan 0%, Cash, Voucher).</p>
+            <div id="globalSearchDropdown" class="search-dropdown"></div>
           </div>
         </div>
 
-        <div class="charts-grid-asym">
-          <div class="panel motion-card">
-            <div class="panel-header">
-              <div>
-                <h3 class="panel-title">Distribusi Metode Pembayaran</h3>
-                <p class="panel-subtitle">Berdasarkan nominal transaksi</p>
+        <div class="nav-right">
+          <button id="metricToggleBtn" class="metric-pill" title="Klik untuk beralih antara Gross dan SRP">
+            <i data-lucide="layers" style="width:14px;height:14px;"></i>
+            <span id="metricToggleLabel">Metrik: Gross</span>
+          </button>
+
+          <div class="sync-pill" id="syncStatusBadge">
+            <span class="sync-dot" id="syncDot"></span>
+            <span id="lastSyncText">Memuat...</span>
+          </div>
+
+          <button id="refreshDataBtn" class="icon-btn" title="Refresh Data dari Google Sheets">
+            <i data-lucide="refresh-cw"></i>
+          </button>
+
+          <div style="position:relative;">
+            <button id="notifBtn" class="icon-btn" title="Notifikasi & Alert">
+              <i data-lucide="bell"></i>
+              <span id="notifBadge" class="notif-badge" style="display:none;">0</span>
+            </button>
+            <div id="notifDropdown" class="notif-dropdown">
+              <div style="padding:12px 14px;border-bottom:1px solid var(--border-color);font-weight:700;font-size:13px;">
+                Notifikasi Sistem
               </div>
-            </div>
-            <div class="chart-box chart-box-sm">
-              <canvas id="paymentChart"></canvas>
+              <div id="notifList" style="max-height:300px;overflow-y:auto;padding:8px;"></div>
             </div>
           </div>
 
-          <div class="panel motion-card table-panel">
-            <div class="panel-header">
-              <div>
-                <h3 class="panel-title">Ringkasan Issuer / Bank</h3>
-                <p class="panel-subtitle">Top kanal pembayaran berdasarkan nilai transaksi</p>
-              </div>
-            </div>
-            <div class="table-responsive">
-              <table class="data-table" id="paymentTable">
-                <thead>
-                  <tr>
-                    <th>Metode / Issuer</th>
-                    <th>Kategori</th>
-                    <th class="num">Transaksi</th>
-                    <th class="num">Total Nominal</th>
-                    <th class="num">Share (%)</th>
-                  </tr>
-                </thead>
-                <tbody id="paymentTableBody"></tbody>
-              </table>
-            </div>
+          <div class="admin-chip">
+            <div class="admin-avatar">AD</div>
+            <span id="adminEmailText" style="font-size:12px;font-weight:600;max-width:140px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">Administrator</span>
           </div>
         </div>
-      </section>
+      </header>
 
-      <!-- SECTION 5: MONITORING STOCK -->
-      <section id="sec-stock" class="report-section searchable-section">
-        <div class="section-header">
-          <div>
-            <h2 class="section-title">Monitoring Stock</h2>
-            <p class="section-subtitle">Pemantauan pergerakan stok SKU berdasarkan penjualan MTD atau sheet Stock dari file Excel Anda.</p>
-          </div>
-        </div>
-
-        <div class="kpi-grid kpi-grid-3">
-          <article class="kpi-card motion-card">
-            <div class="kpi-top">
-              <span class="kpi-label">Total SKU Terpantau</span>
-              <span class="kpi-icon"><i data-lucide="boxes"></i></span>
-            </div>
-            <div class="kpi-value mono" id="stockTotalSku">0</div>
-          </article>
-          <article class="kpi-card motion-card">
-            <div class="kpi-top">
-              <span class="kpi-label">Total Unit Terjual (MTD)</span>
-              <span class="kpi-icon"><i data-lucide="shopping-bag"></i></span>
-            </div>
-            <div class="kpi-value mono" id="stockTotalSold">0</div>
-          </article>
-          <article class="kpi-card motion-card">
-            <div class="kpi-top">
-              <span class="kpi-label">Perlu Restock / Kritis</span>
-              <span class="kpi-icon"><i data-lucide="alert-triangle"></i></span>
-            </div>
-            <div class="kpi-value mono text-amber" id="stockLowCount">0</div>
-          </article>
-        </div>
-
-        <div class="panel motion-card table-panel mt-20">
-          <div class="panel-header">
-            <div>
-              <h3 class="panel-title">Daftar Monitoring Stock &amp; Fast Moving</h3>
-              <p class="panel-subtitle">Otomatis menghitung estimasi sisa stok &amp; rekomendasi restock</p>
-            </div>
-          </div>
-          <div class="table-responsive">
-            <table class="data-table" id="stockTable">
-              <thead>
-                <tr>
-                  <th>Material / SKU</th>
-                  <th>Nama Artikel</th>
-                  <th>Kategori</th>
-                  <th class="num">Stok Awal</th>
-                  <th class="num">Terjual</th>
-                  <th class="num">Sisa Stok</th>
-                  <th>Status</th>
-                </tr>
-              </thead>
-              <tbody id="stockTableBody"></tbody>
-            </table>
-          </div>
-        </div>
-      </section>
-    </main>
+      <!-- PAGE VIEWS -->
+      <main class="content-area">
+        <?!= include('Dashboard'); ?>
+        <?!= include('Performance'); ?>
+        <?!= include('Staff'); ?>
+        <?!= include('Payment'); ?>
+        <?!= include('Stock'); ?>
+        <?!= include('Settings'); ?>
+        <?!= include('DataManagement'); ?>
+      </main>
+    </div>
   </div>
 
-  <!-- Right Settings Sidebar (Target Bulanan & Perubahan Staff) -->
-  <aside id="settingsSidebar" class="settings-sidebar" aria-label="Pengaturan Target dan Staff">
-    <div class="settings-header">
-      <div>
-        <h3>Setting Target &amp; Staff</h3>
-        <p>Perubahan disimpan otomatis di browser</p>
+  <!-- MODAL KONFIRMASI -->
+  <div id="confirmModal" class="modal-backdrop">
+    <div class="modal-card" style="max-width:420px;">
+      <div class="modal-head">
+        <h3 id="confirmTitle" style="font-size:16px;font-weight:700;">Konfirmasi</h3>
+        <button id="confirmCancelIcon" class="icon-btn" style="width:30px;height:30px;"><i data-lucide="x"></i></button>
       </div>
-      <button id="closeSettingsBtn" class="icon-btn" aria-label="Tutup Pengaturan">
-        <i data-lucide="x"></i>
-      </button>
+      <p id="confirmMessage" style="color:var(--text-secondary);font-size:13.5px;margin-bottom:20px;"></p>
+      <div style="display:flex;justify-content:flex-end;gap:10px;">
+        <button id="confirmCancelBtn" class="btn btn-secondary">Batal</button>
+        <button id="confirmOkBtn" class="btn btn-primary">Ya, Lanjutkan</button>
+      </div>
     </div>
+  </div>
 
-    <div class="settings-body">
-      <div class="setting-group">
-        <h4>Target Bulanan Store</h4>
-        <label for="inputMonthlyTarget">Target Omzet Bulanan (Rp)</label>
-        <input type="number" id="inputMonthlyTarget" class="input-dark mono" step="1000000" min="0" />
-
-        <label for="inputDaysInMonth">Jumlah Hari dalam Bulan</label>
-        <input type="number" id="inputDaysInMonth" class="input-dark mono" min="28" max="31" value="30" />
+  <!-- MODAL STAFF -->
+  <div id="staffModal" class="modal-backdrop">
+    <div class="modal-card">
+      <div class="modal-head">
+        <h3 id="staffModalTitle" style="font-size:16px;font-weight:700;">Kelola Staff</h3>
+        <button id="closeStaffModal" class="icon-btn" style="width:30px;height:30px;"><i data-lucide="x"></i></button>
       </div>
-
-      <div class="setting-group">
-        <h4>Sinkronisasi Google Sheets</h4>
-        <label for="inputSheetId">Spreadsheet ID (/gsheets Dashboard)</label>
-        <input type="text" id="inputSheetId" class="input-dark mono" placeholder="ID Google Sheet" />
-        <small class="hint-text">Pastikan akses Google Sheet diset ke "Anyone with the link can view" agar tombol Refresh dapat menarik CSV langsung.</small>
-      </div>
-
-      <div class="setting-group">
-        <div class="group-header-row">
-          <h4>Daftar Staff (5 Orang)</h4>
-          <button id="resetStaffBtn" class="btn-link" type="button">Reset Default</button>
+      <form id="staffForm">
+        <input type="hidden" id="staffId">
+        <input type="hidden" id="staffPhotoUrl">
+        <div style="display:flex;align-items:center;gap:14px;margin-bottom:16px;">
+          <img id="staffPhotoPreview" class="staff-avatar" src="" alt="Foto" style="display:none;">
+          <div id="staffPhotoPlaceholder" class="staff-avatar">ST</div>
+          <div style="flex:1;">
+            <label class="form-label">Foto Profil (Google Drive, Max 3MB)</label>
+            <input type="file" id="staffPhotoFile" accept="image/jpeg,image/png,image/webp" class="form-control" style="width:100%;padding:6px;">
+          </div>
         </div>
-        <div id="settingsStaffList" class="settings-staff-list"></div>
+        <div class="form-grid">
+          <div>
+            <label class="form-label">Nama Lengkap *</label>
+            <input type="text" id="staffNama" class="form-control" style="width:100%;" required>
+          </div>
+          <div>
+            <label class="form-label">NIK</label>
+            <input type="text" id="staffNik" class="form-control" style="width:100%;">
+          </div>
+          <div>
+            <label class="form-label">Posisi</label>
+            <input type="text" id="staffPosisi" class="form-control" style="width:100%;" value="ERO">
+          </div>
+          <div>
+            <label class="form-label">Status</label>
+            <select id="staffStatus" class="form-select" style="width:100%;">
+              <option value="Aktif">Aktif</option>
+              <option value="Nonaktif">Nonaktif</option>
+            </select>
+          </div>
+          <div>
+            <label class="form-label">Bobot Target (%)</label>
+            <input type="number" id="staffWeight" class="form-control" style="width:100%;" min="0" max="100" step="0.1" value="20">
+          </div>
+          <div>
+            <label class="form-label">Target Nominal (Rp)</label>
+            <input type="number" id="staffTarget" class="form-control" style="width:100%;" min="0" value="0">
+          </div>
+        </div>
+        <div style="margin-top:12px;">
+          <label class="form-label">Email</label>
+          <input type="email" id="staffEmail" class="form-control" style="width:100%;">
+        </div>
+        <div style="display:flex;justify-content:flex-end;gap:10px;margin-top:20px;">
+          <button type="button" id="cancelStaffBtn" class="btn btn-secondary">Batal</button>
+          <button type="submit" id="saveStaffBtn" class="btn btn-primary">Simpan Staff</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- MODAL STOCK -->
+  <div id="stockModal" class="modal-backdrop">
+    <div class="modal-card">
+      <div class="modal-head">
+        <h3 style="font-size:16px;font-weight:700;">Tambah / Edit Stok Produk</h3>
+        <button id="closeStockModal" class="icon-btn" style="width:30px;height:30px;"><i data-lucide="x"></i></button>
       </div>
+      <form id="stockForm">
+        <div class="form-grid">
+          <div>
+            <label class="form-label">SKU / Material *</label>
+            <input type="text" id="stockSku" class="form-control" style="width:100%;" required>
+          </div>
+          <div>
+            <label class="form-label">Kategori</label>
+            <input type="text" id="stockCategory" class="form-control" style="width:100%;" placeholder="iPhone / Accessories">
+          </div>
+        </div>
+        <div style="margin-top:12px;">
+          <label class="form-label">Nama Produk *</label>
+          <input type="text" id="stockName" class="form-control" style="width:100%;" required>
+        </div>
+        <div class="form-grid" style="margin-top:12px;">
+          <div>
+            <label class="form-label">Current Stock *</label>
+            <input type="number" id="stockCurrent" class="form-control" style="width:100%;" min="0" required>
+          </div>
+          <div>
+            <label class="form-label">Minimum Stock *</label>
+            <input type="number" id="stockMin" class="form-control" style="width:100%;" min="0" required>
+          </div>
+        </div>
+        <div style="margin-top:12px;">
+          <label class="form-label">Target DOS (Hari)</label>
+          <input type="number" id="stockDos" class="form-control" style="width:100%;" min="1" value="21">
+        </div>
+        <div style="display:flex;justify-content:flex-end;gap:10px;margin-top:20px;">
+          <button type="button" id="cancelStockBtn" class="btn btn-secondary">Batal</button>
+          <button type="submit" id="saveStockBtn" class="btn btn-primary">Simpan Stok</button>
+        </div>
+      </form>
     </div>
+  </div>
 
-    <div class="settings-footer">
-      <button id="saveSettingsBtn" class="btn btn-primary btn-full">
-        <i data-lucide="check"></i>
-        <span>Simpan &amp; Terapkan</span>
-      </button>
-    </div>
-  </aside>
+  <!-- TOAST CONTAINER -->
+  <div id="toastContainer" class="toast-container"></div>
 
-  <!-- Toast Notification -->
-  <div id="toastContainer" class="toast-container" aria-live="polite"></div>
-
-  <!-- Relative JS Path for GitHub Pages -->
-  <script src="./script.js"></script>
+  <?!= include('Scripts'); ?>
 </body>
 </html>
