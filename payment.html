@@ -1,0 +1,88 @@
+<section id="page-payment" class="page-view">
+  <div class="page-header">
+    <div>
+      <h2 class="page-title">Payment Monitoring</h2>
+      <p class="page-subtitle">Analisis metode pembayaran aktual dari sheet Data Payment &amp; breakdown TYPE 2</p>
+    </div>
+    <div style="display:flex;gap:8px;">
+      <button id="payExportCsvBtn" class="btn btn-secondary btn-sm"><i data-lucide="download"></i> Export CSV</button>
+      <button id="payExportXlsxBtn" class="btn btn-secondary btn-sm"><i data-lucide="file-spreadsheet"></i> Export Excel</button>
+    </div>
+  </div>
+
+  <div class="filter-bar">
+    <input type="date" id="payStartDate" class="form-control">
+    <span style="color:var(--text-muted);">s/d</span>
+    <input type="date" id="payEndDate" class="form-control">
+    <select id="payMethodFilter" class="form-select">
+      <option value="ALL">Semua Metode (PAYMENT)</option>
+    </select>
+    <input type="text" id="paySearchInput" class="form-control" placeholder="Cari POS, Bank, TYPE 2, Customer..." style="min-width:220px;flex:1;">
+    <select id="paySortSelect" class="form-select">
+      <option value="date_desc">Tanggal Terbaru</option>
+      <option value="amount_desc">Nominal Terbesar</option>
+      <option value="amount_asc">Nominal Terkecil</option>
+    </select>
+  </div>
+
+  <div id="payKpiGrid" class="kpi-grid" style="grid-template-columns:repeat(auto-fit,minmax(190px,1fr));"></div>
+
+  <div class="grid-3">
+    <div class="card">
+      <div class="card-title">Payment Distribution</div>
+      <div class="card-sub">Proporsi per kategori PAYMENT</div>
+      <div class="chart-box"><canvas id="payDistDonutChart"></canvas></div>
+    </div>
+    <div class="card">
+      <div class="card-title">Payment Trend</div>
+      <div class="card-sub">Tren nominal pembayaran harian</div>
+      <div class="chart-box"><canvas id="payTrendLineChart"></canvas></div>
+    </div>
+    <div class="card">
+      <div class="card-title">Top Sub-Metode (TYPE 2)</div>
+      <div class="card-sub">Perbandingan bank / issuer utama</div>
+      <div class="chart-box"><canvas id="payCompareBarChart"></canvas></div>
+    </div>
+  </div>
+
+  <div class="card" style="margin-bottom:20px;">
+    <div class="card-title" style="margin-bottom:12px;">Ringkasan per Kategori Pembayaran</div>
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th>Kategori (PAYMENT)</th>
+            <th>Sub-Kategori (TYPE 2)</th>
+            <th>Jumlah Transaksi</th>
+            <th>Total Nominal</th>
+            <th>Share (%)</th>
+          </tr>
+        </thead>
+        <tbody id="paySummaryBody"></tbody>
+      </table>
+    </div>
+  </div>
+
+  <div class="card">
+    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;">
+      <div class="card-title">Detail Transaksi Pembayaran</div>
+      <div id="payPaginationInfo" style="font-size:12px;color:var(--text-secondary);"></div>
+    </div>
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th>Tanggal</th>
+            <th>POS / Order No</th>
+            <th>PAYMENT</th>
+            <th>TYPE 2</th>
+            <th>Bank / Issuer</th>
+            <th>Nominal</th>
+          </tr>
+        </thead>
+        <tbody id="payTxTableBody"></tbody>
+      </table>
+    </div>
+    <div id="payPagination" style="display:flex;justify-content:flex-end;gap:8px;margin-top:14px;"></div>
+  </div>
+</section>
