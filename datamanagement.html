@@ -1,0 +1,101 @@
+<!-- STAFF MANAGEMENT -->
+<section id="page-staff-admin" class="page-view">
+  <div class="page-header">
+    <div>
+      <h2 class="page-title">Staff Management</h2>
+      <p class="page-subtitle">Kelola data ERO, status aktif/nonaktif, bobot target, dan foto Google Drive</p>
+    </div>
+    <button id="addStaffBtn" class="btn btn-primary"><i data-lucide="user-plus"></i> Tambah Staff</button>
+  </div>
+
+  <div class="filter-bar">
+    <input type="text" id="staffAdminSearch" class="form-control" placeholder="Cari nama, NIK, atau ID staff..." style="flex:1;min-width:220px;">
+  </div>
+
+  <div class="card">
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th>Staff</th>
+            <th>ID / NIK</th>
+            <th>Posisi</th>
+            <th>Status</th>
+            <th>Bobot (%)</th>
+            <th>Target Nominal</th>
+            <th>Aksi</th>
+          </tr>
+        </thead>
+        <tbody id="staffAdminTableBody"></tbody>
+      </table>
+    </div>
+  </div>
+</section>
+
+<!-- DATA MANAGEMENT & EXCEL UPLOAD -->
+<section id="page-data-management" class="page-view">
+  <div class="page-header">
+    <div>
+      <h2 class="page-title">Data Management &amp; Excel Upload</h2>
+      <p class="page-subtitle">Import file .xlsx / .xls dengan validasi header, deteksi duplikasi, dan riwayat sinkronisasi</p>
+    </div>
+  </div>
+
+  <div class="card" style="margin-bottom:20px;">
+    <div class="card-title" style="margin-bottom:14px;">Upload File Excel (.xlsx / .xls)</div>
+    <div class="form-grid" style="margin-bottom:14px;">
+      <div>
+        <label class="form-label">Target Sheet Tujuan</label>
+        <select id="excelTargetSheet" class="form-select" style="width:100%;">
+          <option value="Data Mentahan Sales">Data Mentahan Sales</option>
+          <option value="Data Payment">Data Payment</option>
+          <option value="Stock">Stock</option>
+        </select>
+      </div>
+      <div>
+        <label class="form-label">Metode Import</label>
+        <select id="excelImportMode" class="form-select" style="width:100%;">
+          <option value="append">Append (Tambahkan data baru &amp; lewati duplikat)</option>
+          <option value="replace">Replace (Ganti seluruh isi sheet tujuan)</option>
+        </select>
+      </div>
+    </div>
+
+    <div style="margin-bottom:14px;">
+      <label class="form-label">Pilih File Excel (Maksimal 10 MB)</label>
+      <input type="file" id="excelFileInput" accept=".xlsx,.xls" class="form-control" style="width:100%;padding:10px;">
+    </div>
+
+    <div id="excelPreviewBox" style="display:none;margin-top:16px;padding-top:16px;border-top:1px solid var(--border-color);">
+      <div id="excelValidSummary" style="display:flex;flex-wrap:wrap;gap:10px;margin-bottom:14px;"></div>
+      <div class="table-wrap" style="max-height:280px;margin-bottom:14px;">
+        <table id="excelPreviewTable"></table>
+      </div>
+      <div style="display:flex;justify-content:flex-end;gap:10px;">
+        <button id="cancelImportBtn" class="btn btn-secondary">Batal</button>
+        <button id="confirmImportBtn" class="btn btn-primary"><i data-lucide="upload-cloud"></i> Proses &amp; Simpan ke Google Sheets</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="card-title" style="margin-bottom:12px;">Riwayat Import Data</div>
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th>Waktu</th>
+            <th>File</th>
+            <th>Sheet</th>
+            <th>Mode</th>
+            <th>Total</th>
+            <th>Masuk</th>
+            <th>Duplikat</th>
+            <th>Oleh</th>
+          </tr>
+        </thead>
+        <tbody id="importHistoryBody"></tbody>
+      </table>
+    </div>
+  </div>
+</section>
