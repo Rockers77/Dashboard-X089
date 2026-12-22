@@ -1,0 +1,57 @@
+<section id="page-stock" class="page-view">
+  <div class="page-header">
+    <div>
+      <h2 class="page-title">Monitoring Stock</h2>
+      <p class="page-subtitle">Pemantauan ketersediaan unit, minimum stok, dan alert restock</p>
+    </div>
+    <div style="display:flex;gap:8px;">
+      <button id="addStockBtn" class="btn btn-primary btn-sm"><i data-lucide="plus"></i> Tambah Item Stok</button>
+      <button id="stockExportCsvBtn" class="btn btn-secondary btn-sm"><i data-lucide="download"></i> Export CSV</button>
+    </div>
+  </div>
+
+  <!-- Empty State jika sheet Stock belum memiliki data -->
+  <div id="stockEmptyState" class="empty-state" style="display:none;">
+    <div class="kpi-icon" style="width:52px;height:52px;margin:0 auto 14px;"><i data-lucide="package-open" style="width:26px;height:26px;"></i></div>
+    <h3 style="font-size:17px;font-weight:700;margin-bottom:6px;">Data Stok Belum Tersedia di Google Sheets</h3>
+    <p style="color:var(--text-secondary);max-width:540px;margin:0 auto 18px;font-size:13.5px;">
+      Sheet <strong>Stock</strong> sudah disiapkan dengan kolom standar (<code>SKU</code>, <code>Product Name</code>, <code>Category</code>, <code>Current Stock</code>, <code>Minimum Stock</code>, <code>Target DOS</code>, <code>Last Updated</code>). Sistem tidak membuat data fiktif. Silakan tambahkan item stok manual atau import dari file Excel di menu Data Management.
+    </p>
+    <div style="display:flex;justify-content:center;gap:10px;flex-wrap:wrap;">
+      <button id="emptyAddStockBtn" class="btn btn-primary"><i data-lucide="plus"></i> Input Stok Manual</button>
+      <button class="btn btn-secondary" onclick="App.navigate('data-management')"><i data-lucide="upload"></i> Import Excel Stok</button>
+    </div>
+  </div>
+
+  <div id="stockMainContent" style="display:none;">
+    <div id="stockKpiGrid" class="kpi-grid" style="grid-template-columns:repeat(4,minmax(0,1fr));"></div>
+    <div class="filter-bar">
+      <input type="text" id="stockSearchInput" class="form-control" placeholder="Cari SKU, Nama Produk, Kategori..." style="flex:1;min-width:220px;">
+      <select id="stockStatusFilter" class="form-select">
+        <option value="ALL">Semua Status</option>
+        <option value="In Stock">In Stock</option>
+        <option value="Low Stock">Low Stock</option>
+        <option value="Out of Stock">Out of Stock</option>
+      </select>
+    </div>
+    <div class="card">
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>SKU</th>
+              <th>Nama Produk</th>
+              <th>Kategori</th>
+              <th>Current Stock</th>
+              <th>Min Stock</th>
+              <th>Status</th>
+              <th>Last Updated</th>
+              <th>Aksi</th>
+            </tr>
+          </thead>
+          <tbody id="stockTableBody"></tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+</section>
