@@ -1,0 +1,126 @@
+<!-- TARGET MANAGEMENT -->
+<section id="page-target" class="page-view">
+  <div class="page-header">
+    <div>
+      <h2 class="page-title">Target Management</h2>
+      <p class="page-subtitle">Atur target bulanan, hari operasional, dan sinkronisasi target individu staff</p>
+    </div>
+  </div>
+
+  <div class="grid-2">
+    <div class="card">
+      <div class="card-title" style="margin-bottom:14px;">Konfigurasi Target Periode</div>
+      <form id="targetForm">
+        <div class="form-grid">
+          <div>
+            <label class="form-label">Periode (YYYY-MM) *</label>
+            <input type="month" id="tgtPeriode" class="form-control" style="width:100%;" required>
+          </div>
+          <div>
+            <label class="form-label">Target Bulanan Store (Rp) *</label>
+            <input type="number" id="tgtStoreAmount" class="form-control" style="width:100%;" min="1" required>
+          </div>
+          <div>
+            <label class="form-label">Hari Operasional (1–31) *</label>
+            <input type="number" id="tgtOpDays" class="form-control" style="width:100%;" min="1" max="31" value="31" required>
+          </div>
+          <div>
+            <label class="form-label">Jumlah Hari Libur</label>
+            <input type="number" id="tgtHolidays" class="form-control" style="width:100%;" min="0" max="30" value="0">
+          </div>
+        </div>
+        <div style="margin-top:12px;">
+          <label class="form-label">Alasan / Catatan Perubahan</label>
+          <input type="text" id="tgtReason" class="form-control" style="width:100%;" placeholder="Contoh: Penyesuaian target kuartal 4">
+        </div>
+        <div style="margin-top:12px;display:flex;align-items:center;gap:8px;">
+          <input type="checkbox" id="tgtSyncStaff" checked>
+          <label for="tgtSyncStaff" style="font-size:13px;color:var(--text-secondary);">Otomatis hitung ulang target nominal staff aktif sesuai bobot (%)</label>
+        </div>
+        <div style="margin-top:18px;display:flex;justify-content:flex-end;">
+          <button type="submit" id="saveTargetBtn" class="btn btn-primary"><i data-lucide="save"></i> Simpan Target</button>
+        </div>
+      </form>
+    </div>
+
+    <div class="card">
+      <div class="card-title" style="margin-bottom:12px;">Ringkasan Target Harian Otomatis</div>
+      <div id="targetPreviewStats" style="display:flex;flex-direction:column;gap:12px;"></div>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="card-title" style="margin-bottom:12px;">Histori Perubahan Target</div>
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th>Waktu</th>
+            <th>Periode</th>
+            <th>Target Lama</th>
+            <th>Target Baru</th>
+            <th>Hari Ops</th>
+            <th>Diubah Oleh</th>
+            <th>Catatan</th>
+          </tr>
+        </thead>
+        <tbody id="targetHistoryBody"></tbody>
+      </table>
+    </div>
+  </div>
+</section>
+
+<!-- SETTINGS -->
+<section id="page-settings" class="page-view">
+  <div class="page-header">
+    <div>
+      <h2 class="page-title">System Settings</h2>
+      <p class="page-subtitle">Konfigurasi mesin kalkulasi, metrik default, dan auto-refresh</p>
+    </div>
+  </div>
+
+  <div class="grid-2">
+    <div class="card">
+      <div class="card-title" style="margin-bottom:14px;">Preferensi Kalkulasi &amp; Sinkronisasi</div>
+      <form id="settingsForm">
+        <div style="margin-bottom:14px;">
+          <label class="form-label">Nama Toko</label>
+          <input type="text" id="setStoreName" class="form-control" style="width:100%;">
+        </div>
+        <div style="margin-bottom:14px;">
+          <label class="form-label">Metrik Default Penjualan</label>
+          <select id="setDefaultMetric" class="form-select" style="width:100%;">
+            <option value="gross">Gross (Net Revenue sebelum PPN)</option>
+            <option value="srp">SRP (Harga jual ke Customer)</option>
+          </select>
+        </div>
+        <div style="margin-bottom:14px;">
+          <label class="form-label">Mode Kalkulasi Estimated Sales</label>
+          <select id="setEstMode" class="form-select" style="width:100%;">
+            <option value="calendar">Kalender Harian (Rata-rata harian × Total hari bulan)</option>
+            <option value="operational">Hari Operasional (Rata-rata hari ops × Total hari ops)</option>
+            <option value="elapsed">Rata-rata Hari Berjalan (MTD / Hari berjalan × Total hari)</option>
+          </select>
+        </div>
+        <div style="margin-bottom:18px;">
+          <label class="form-label">Interval Auto-Refresh</label>
+          <select id="setAutoRefresh" class="form-select" style="width:100%;">
+            <option value="0">Nonaktif (Manual Refresh)</option>
+            <option value="60">Setiap 1 Menit</option>
+            <option value="300">Setiap 5 Menit</option>
+            <option value="900">Setiap 15 Menit</option>
+          </select>
+        </div>
+        <button type="submit" id="saveSettingsBtn" class="btn btn-primary"><i data-lucide="save"></i> Simpan Pengaturan</button>
+      </form>
+    </div>
+
+    <div class="card">
+      <div class="card-title" style="margin-bottom:10px;">Pemeliharaan Database Google Sheets</div>
+      <p style="font-size:13px;color:var(--text-secondary);margin-bottom:16px;">
+        Gunakan tombol di bawah untuk memverifikasi keberadaan seluruh sheet pendukung (<code>Staff</code>, <code>Monthly Target</code>, <code>Stock</code>, <code>Settings</code>, <code>Import History</code>, <code>Target History</code>) tanpa mengubah data mentah Sales &amp; Payment.
+      </p>
+      <button id="setupDbBtn" class="btn btn-secondary"><i data-lucide="database"></i> Verifikasi Struktur Database</button>
+    </div>
+  </div>
+</section>
