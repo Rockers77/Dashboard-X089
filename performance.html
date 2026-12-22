@@ -1,0 +1,65 @@
+<section id="page-performance" class="page-view">
+  <div class="page-header">
+    <div>
+      <h2 class="page-title">Performance Store</h2>
+      <p class="page-subtitle">Analisis mendalam tren penjualan toko, MTD progression, dan pencapaian target</p>
+    </div>
+    <div style="display:flex;gap:8px;">
+      <button id="perfExportCsvBtn" class="btn btn-secondary btn-sm"><i data-lucide="download"></i> Export CSV</button>
+      <button id="perfPrintBtn" class="btn btn-secondary btn-sm"><i data-lucide="printer"></i> Print</button>
+    </div>
+  </div>
+
+  <div class="filter-bar">
+    <select id="perfMonthSelect" class="form-select"></select>
+    <select id="perfStaffFilter" class="form-select">
+      <option value="ALL">Semua Staff</option>
+    </select>
+  </div>
+
+  <div id="perfKpiStrip" class="kpi-grid" style="grid-template-columns:repeat(auto-fit,minmax(190px,1fr));"></div>
+
+  <div class="grid-2">
+    <div class="card">
+      <div class="card-title">Daily Sales Trend</div>
+      <div class="card-sub">Penjualan harian aktual</div>
+      <div class="chart-box"><canvas id="perfDailyLineChart"></canvas></div>
+    </div>
+    <div class="card">
+      <div class="card-title">Monthly Target vs Realisasi</div>
+      <div class="card-sub">Perbandingan bulan berjalan dengan bulan sebelumnya</div>
+      <div class="chart-box"><canvas id="perfTargetBarChart"></canvas></div>
+    </div>
+  </div>
+
+  <div class="grid-2">
+    <div class="card">
+      <div class="card-title">Perkembangan Kumulatif MTD</div>
+      <div class="card-sub">Akumulasi penjualan dari tanggal 1 s.d. tanggal laporan</div>
+      <div class="chart-box"><canvas id="perfMtdAreaChart"></canvas></div>
+    </div>
+    <div class="card">
+      <div class="card-title">Komposisi Kontribusi (Item Group)</div>
+      <div class="card-sub">Persentase kontribusi Device, Accessories, Boltech, Operator</div>
+      <div class="chart-box"><canvas id="perfContribDonutChart"></canvas></div>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="card-title" style="margin-bottom:12px;">Breakdown Kategori Produk</div>
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th>Kategori</th>
+            <th>Qty Unit</th>
+            <th>Total Transaksi</th>
+            <th>Total Sales</th>
+            <th>Kontribusi (%)</th>
+          </tr>
+        </thead>
+        <tbody id="perfCatTableBody"></tbody>
+      </table>
+    </div>
+  </div>
+</section>
