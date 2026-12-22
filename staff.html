@@ -1,0 +1,49 @@
+<section id="page-staff" class="page-view">
+  <div class="page-header">
+    <div>
+      <h2 class="page-title">Staff Performance</h2>
+      <p class="page-subtitle">Monitoring KPI individu, ranking, kontribusi, dan estimasi closing per ERO</p>
+    </div>
+  </div>
+
+  <div class="filter-bar">
+    <select id="staffMonthSelect" class="form-select"></select>
+  </div>
+
+  <div id="staffCardsGrid" class="staff-grid"></div>
+
+  <div class="grid-2">
+    <div class="card">
+      <div class="card-title">Target vs Actual Staff</div>
+      <div class="card-sub">Perbandingan realisasi MTD terhadap target masing-masing staff</div>
+      <div class="chart-box"><canvas id="staffTargetVsActualChart"></canvas></div>
+    </div>
+    <div class="card">
+      <div class="card-title">Aktivitas Penjualan Harian per Staff</div>
+      <div class="card-sub">Tren kontribusi harian seluruh staff aktif</div>
+      <div class="chart-box"><canvas id="staffDailyActivityChart"></canvas></div>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="card-title" style="margin-bottom:12px;">Staff Performance Ranking</div>
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th>Rank</th>
+            <th>Staff</th>
+            <th>Target</th>
+            <th>MTD Sales</th>
+            <th>Ach (%)</th>
+            <th>Est. Sales</th>
+            <th>GAP</th>
+            <th>Tx</th>
+            <th>ATV</th>
+          </tr>
+        </thead>
+        <tbody id="staffRankTableBody"></tbody>
+      </table>
+    </div>
+  </div>
+</section>
