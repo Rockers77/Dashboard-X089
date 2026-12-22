@@ -1,0 +1,74 @@
+<section id="page-dashboard" class="page-view active">
+  <div class="page-header">
+    <div>
+      <h2 class="page-title">Executive Business Dashboard</h2>
+      <p class="page-subtitle">Ringkasan performa penjualan, pencapaian target, dan evaluasi real-time</p>
+    </div>
+    <div style="display:flex;gap:8px;">
+      <button id="dashExportCsvBtn" class="btn btn-secondary btn-sm"><i data-lucide="download"></i> Export CSV</button>
+      <button id="dashPrintBtn" class="btn btn-secondary btn-sm"><i data-lucide="printer"></i> Print</button>
+    </div>
+  </div>
+
+  <div class="filter-bar">
+    <select id="dashPeriodMode" class="form-select">
+      <option value="monthly">Monthly (Bulanan)</option>
+      <option value="daily">Daily (Harian)</option>
+      <option value="weekly">Weekly (7 Hari Terakhir)</option>
+      <option value="custom">Custom Date</option>
+    </select>
+    <select id="dashMonthSelect" class="form-select"></select>
+    <div id="dashCustomDates" style="display:none;align-items:center;gap:8px;">
+      <input type="date" id="dashStartDate" class="form-control">
+      <span style="color:var(--text-muted);">s/d</span>
+      <input type="date" id="dashEndDate" class="form-control">
+    </div>
+    <select id="dashStaffFilter" class="form-select">
+      <option value="ALL">Semua Staff</option>
+    </select>
+    <button id="dashResetFilterBtn" class="btn btn-secondary btn-sm"><i data-lucide="rotate-ccw"></i> Reset</button>
+  </div>
+
+  <!-- Loading Skeleton -->
+  <div id="dashSkeleton" class="kpi-grid">
+    <div class="skeleton" style="height:124px;"></div>
+    <div class="skeleton" style="height:124px;"></div>
+    <div class="skeleton" style="height:124px;"></div>
+    <div class="skeleton" style="height:124px;"></div>
+    <div class="skeleton" style="height:124px;"></div>
+  </div>
+
+  <div id="dashContent" style="display:none;">
+    <!-- 10 KPI Cards -->
+    <div id="kpiGrid" class="kpi-grid"></div>
+
+    <!-- AI-Style Rule-Based Insight -->
+    <div id="insightBanner" class="insight-panel">
+      <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;">
+        <div style="display:flex;align-items:center;gap:10px;">
+          <div class="kpi-icon"><i data-lucide="sparkles"></i></div>
+          <div>
+            <div style="font-weight:700;font-size:14px;">Evaluasi Performa Otomatis</div>
+            <div id="insightHeadline" style="font-size:12.5px;color:var(--text-secondary);"></div>
+          </div>
+        </div>
+        <span id="insightBadge" class="badge badge-info">Evaluating</span>
+      </div>
+      <ul id="insightList" class="insight-list"></ul>
+    </div>
+
+    <!-- Overview Charts -->
+    <div class="grid-2">
+      <div class="card">
+        <div class="card-title">Tren Penjualan Harian</div>
+        <div class="card-sub">Perbandingan pergerakan omzet harian pada periode terpilih</div>
+        <div class="chart-box"><canvas id="dashTrendChart"></canvas></div>
+      </div>
+      <div class="card">
+        <div class="card-title">Komposisi Kategori Produk</div>
+        <div class="card-sub">Kontribusi penjualan berdasarkan kategori Apple &amp; Ekosistem</div>
+        <div class="chart-box"><canvas id="dashCategoryChart"></canvas></div>
+      </div>
+    </div>
+  </div>
+</section>
